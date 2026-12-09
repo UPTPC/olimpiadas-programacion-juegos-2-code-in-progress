@@ -440,3 +440,225 @@ func open_settings(from: String) -> void:
 	ui.menu_button(card, "Volver", toggle_pause)
 
 ## Actualiza las escenas narrativas o de captura a la frecuencia de render.
+func _process(delta: float) -> void:
+	if screen == "capture":
+		_update_capture(delta)
+	elif screen == "echo":
+		_update_echo(delta)
+
+## Ordena movimiento, percepción, rituales e IA una vez por paso de simulación.
+func _physics_process(delta: float) -> void:
+	if screen != "playing":
+		return
+	elapsed += delta
+	_update_blackout()
+	_update_movement(delta)
+	_update_lamp(delta)
+	_update_view()
+	var lit = _watches_threat()
+	_update_dread(delta, lit)
+	_update_trial(delta)
+	if screen != "playing":
+		return
+	_update_yarn(delta)
+	hands.update_pose(delta, active_trial != null, hold_trial, flashlight, stress, elapsed, prefs.reduced, run.repairs)
+	hud_delay -= delta
+	if hud_delay <= 0.0:
+		hud_delay = 1.0 / 30.0
+		_find_target()
+		_update_hud()
+	if phase_fade > 0.0:
+		phase_fade = maxf(0.0, phase_fade - delta)
+		ui.fade(phase_fade / 0.20 if not prefs.reduced else 0.0)
+	var can_capture = threat.tick(delta, location, lit, run.blackout, flashlight, {
+		"camera_forward": _facing(), "camera_visible": lit, "entangled": yarn.active, "reduced_motion": prefs.reduced})
+	for event in threat.take_events():
+		match event.kind:
+			"windup":
+				sound.play("strain", event.at)
+				_caption("Se tensa un ovillo frente a ti.")
+			"yarn":
+				yarn.launch(event.from, event.target)
+				sound.play("pull", event.from)
+			"illusion":
+				sound.play("whisper", event.at, -8.0)
+	if can_capture and elapsed >= grace_until:
+		start_capture()
+
+## Resuelve el impacto y las teclas del enredo sin detener el acecho.
+func _update_yarn(delta: float) -> void:
+	match yarn.update(delta, location, hotel, run.difficulty == "hard"):
+		"hit":
+			leave_trial()
+			stress = minf(1.0, stress + 0.17)
+			sound.play("stitch")
+			_say("El estambre te atrapó. Suelta los nudos en orden.")
+			_update_hud()
+		"expired":
+			stress = minf(1.0, stress + 0.23)
+			threat.hear(location, "clatter", 1.25)
+			sound.play("rip")
+			_say("Rompiste el hilo a la fuerza. El ruido delató tu posición.")
+
+## Da prioridad a desatar el ovillo antes de entregar una cifra al ritual.
+func _number_input(key: String) -> void:
+	if yarn.active:
+		disentangle_input(key)
+	else:
+		trial_action(key)
+
+## Comunica a la amenaza el ruido producido al equivocarse con los nudos.
+func disentangle_input(key: String) -> void:
+	if screen != "playing" or not yarn.active:
+		return
+	match yarn.press(key):
+		"correct": sound.play("knot", null, -6.0)
+		"wrong":
+			sound.play("stitch", null, -3.0)
+			threat.hear(location, "clatter", 0.82)
+		"escaped":
+			sound.play("seam")
+			_say("El último hilo cayó al suelo.")
+	_update_hud()
+
+## Lee la posición física de una tecla independientemente del idioma del teclado.
+func _key(code: int) -> float:
+	return 1.0 if Input.is_physical_key_pressed(code) else 0.0
+
+## Obtiene el vector horizontal que apunta delante del jugador.
+func _facing() -> Vector3:
+	return Vector3(-sin(yaw), 0, -cos(yaw))
+
+## Aplica colisión y velocidad por eje. Las pisadas se emiten según distancia recorrida.
+func _update_movement(delta: float) -> void:
+	var turning = _key(KEY_R) - _key(KEY_Q)
+	var tilting = _key(KEY_X) - _key(KEY_Z)
+	yaw = wrapf(yaw - turning * delta * 1.78, -PI, PI)
+	pitch = clampf(pitch - tilting * delta * 1.22, -1.24, 1.24)
+	var axes = Vector2(
+		maxf(_key(KEY_D), _key(KEY_RIGHT)) - maxf(_key(KEY_A), _key(KEY_LEFT)),
+		maxf(_key(KEY_S), _key(KEY_DOWN)) - maxf(_key(KEY_W), _key(KEY_UP))
+	)
+	for direction in touch_directions:
+		axes += direction
+	var running = _key(KEY_SHIFT) > 0 and axes.y < -0.1 and active_trial == null and not yarn.active
+	var movement = axes.limit_length()
+	var speed = (3.45 if running else 2.0) * (1.0 - stress * 0.24)
+	if active_trial != null:
+		speed *= 0.39
+	elif yarn.active:
+		speed *= 0.32
+	var direction = (_facing() * -movement.y + Vector3(cos(yaw), 0, -sin(yaw)) * movement.x) * speed * delta
+	var original = location
+	var candidate = location + Vector3(direction.x, 0, 0)
+	if hotel.walkable(candidate, 0.26):
+		location = candidate
+	candidate = location + Vector3(0, 0, direction.z)
+	if hotel.walkable(candidate, 0.26):
+		location = candidate
+	var traveled = location.distance_to(original)
+	if traveled > 0.001:
+		step_meter += traveled
+		bob_time += traveled * (8.4 if running else 7.0)
+		if step_meter > (0.93 if running else 0.76):
+			step_meter = 0.0
+			sound.footstep("run" if running else "step", hotel.surface_at(location))
+			threat.hear(location, "run" if running else "walk")
+	var bob_target = sin(bob_time) * (0.032 if running else 0.018) if traveled > 0.001 and not prefs.reduced else 0.0
+	bob = lerpf(bob, bob_target, minf(1, delta * 12.0))
+	stress = clampf(stress + (0.043 if running and traveled > 0.001 else -0.028) * delta, 0.0, 1.0)
+
+## Aplica la orientación interpolada y la inestabilidad de la linterna.
+func _update_view() -> void:
+	camera.position = location + Vector3(0, EYE + bob, 0)
+	camera.rotation = Vector3(pitch, yaw, 0)
+	var shake = stress * stress * 0.022 if not prefs.reduced else 0.0
+	lamp.rotation = Vector3(sin(elapsed * 17.0) * shake, cos(elapsed * 11.0) * shake * 0.72, 0)
+
+## Descarga, recarga y repone la batería. Gradúa la potencia del haz.
+func _update_lamp(delta: float) -> void:
+	if flashlight:
+		if battery < 38.0 and reserve > 0:
+			battery = minf(100.0, battery + reserve)
+			reserve = 0
+		battery = maxf(0.0, battery - delta * 0.62)
+		if battery <= 0.0 and not _consume_battery():
+			flashlight = false
+			hotel.set_detail_active(false)
+			sound.play("click")
+			_say("La linterna se agotó. Recuperará un poco de carga en la oscuridad.")
+	elif battery < 24.0:
+		battery = minf(24.0, battery + delta * 2.6)
+	lamp.visible = flashlight
+	var weakness = clampf(battery / 18.0, 0.0, 1.0)
+	lamp.light_energy = lerpf(2.3, 4.75, weakness)
+	lamp.light_color = Color("#d4cfb1").lerp(Color("#f3e4c6"), weakness)
+
+## Exige encuadre, luz y un camino libre antes de inmovilizar a la criatura.
+func _watches_threat() -> bool:
+	if not flashlight:
+		return false
+	var point = threat.position + Vector3(0, 1.36, 0)
+	var direction = point - camera.position
+	return direction.length_squared() < 18.0 * 18.0 and camera.is_position_in_frustum(point) and (-lamp.global_transform.basis.z).dot(direction.normalized()) > cos(deg_to_rad(34.0)) and hotel.clear_path(location, threat.position)
+
+## Alterna los apagones, reconstruye rutas y deja una advertencia sonora.
+func _update_blackout() -> void:
+	if elapsed >= blackout_at:
+		if run.blackout:
+			Rules.end_blackout(run)
+			hotel.set_blackout(false)
+			sound.room(true, false)
+			blackout_at = elapsed + randf_range(23.0, 37.0)
+			warned = false
+		else:
+			Rules.trigger_blackout(run)
+			rebuild("blackout")
+			sound.room(true, true)
+			sound.play("door")
+			_caption("Se corta el zumbido. Las puertas cambian de sitio.")
+		return
+	if not run.blackout and not warned and blackout_at - elapsed < 2.4:
+		warned = true
+		sound.play("rumble")
+		_caption("Cruje el cableado dentro de las paredes.")
+
+## Combina distancia, estrés, ruidos y visibilidad para graduar la tensión.
+func _update_dread(delta: float, watching: bool) -> void:
+	var gap = location.distance_to(threat.position)
+	if elapsed >= monster_step_at:
+		monster_step_at = elapsed + (0.59 if threat.mode == "chase" else randf_range(0.82, 1.35))
+		if not watching and threat.moving and gap < 24.0:
+			var clear = hotel.clear_path(location, threat.position)
+			sound.footstep("stalk", hotel.surface_at(threat.position), threat.position + Vector3.UP * 0.25, 0.0 if clear else -7.0)
+			if gap < 7.0 and threat.mode == "chase":
+				sound.play("stitch", threat.position + Vector3.UP * 0.82, -6.0)
+			if gap < 15.0 and threat.mode not in ["frozen", "listen", "listening"]:
+				var toward = (threat.position - location).normalized()
+				var side = toward.dot(camera.global_transform.basis.x)
+				var ahead = toward.dot(_facing())
+				var origin = "detrás" if ahead < -0.58 else "delante" if ahead > 0.56 else "a tu derecha" if side > 0 else "a tu izquierda"
+				_caption("Pasos %s%s." % [origin, " · muy cerca" if gap < 3.4 else ""], 1.9)
+	if gap < 5.1:
+		stress = minf(1.0, stress + delta * (5.1 - gap) * (0.014 if watching else 0.031))
+	var presence = maxf(0.0, (8.0 - gap) / 8.0)
+	sound.pressure(stress * 0.53 + presence * (0.37 if watching else 0.65) + (0.19 if run.blackout else 0.0))
+	var film_visible = flashlight and prefs.quality != 1 and (stress > 0.27 or presence > 0.25)
+	film_effects.update_film(film_visible, stress, presence * 0.28, prefs.reduced)
+	if stress >= 0.65 and elapsed >= breath_at:
+		breath_at = elapsed + 2.45
+		sound.play("breath")
+		threat.hear(location, "breath", (3.8 + stress * 4.4) / 6.6)
+		_caption("Tu respiración se oye en el pasillo.", 1.35)
+	if elapsed >= drip_at:
+		drip_at = elapsed + randf_range(3.2, 7.5)
+		var drops = hotel.anchors
+		if not drops.is_empty():
+			sound.play("drip", drops[randi() % drops.size()] + Vector3.UP * 0.12)
+	if elapsed >= whisper_at:
+		whisper_at = elapsed + randf_range(12.0, 26.0)
+		if not flashlight or stress > 0.25:
+			sound.play("whisper")
+			_caption("Una voz repite un número sin terminarlo.", 2.3)
+
+## Reconstruye los puntos interactivos al cambiar la planta o consumir un objeto.
