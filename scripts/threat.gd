@@ -1,0 +1,444 @@
+@tool
+extends Node3D
+
+# Controla la percepción, la navegación y las poses de La Descosida. La escena
+# recibe eventos del ataque para resolver proyectil y controles por separado.
+const SOUNDS = {
+	"walk": [5.05, 1.0, 3.4, "inspect"], "run": [12.5, 2.0, 5.4, "chase"],
+	"door": [12.5, 2.6, 6.7, "chase"], "breath": [6.6, 0.89, 3.1, "inspect"],
+	"touch": [4.0, 0.67, 2.5, "inspect"], "clatter": [7.0, 1.85, 4.9, "chase"]
+}
+const SPEED = {"patrol": 0.87, "inspect": 1.15, "search": 1.03, "chase": 1.48, "pursuit": 2.17, "retreat": 2.42}
+const ARRIVAL = 0.38
+const SEARCH_MEMORY = 8.0
+const GRAB = 0.18
+const LEFT_TEAR = 0.43
+const RIGHT_TEAR = 0.53
+const BITE = 0.74
+const CAPTURE_DURATION = 4.50
+const THROW_MIN = 5.5
+const THROW_MAX = 14.5
+const ILLUSION_LIFETIME = 1.84
+
+# Una pareja de texturas basta para el enemigo, sus señuelos y la vista previa.
+static var _shared_weave: Array[ImageTexture] = []
+
+var mode = "patrol"
+var tactic = ""
+var moving = false
+var grace = 0.0
+var clock = 0.0
+var _hotel: Node3D
+var _anchors: Array[Vector3] = []
+var _hard = false
+var _progress = 0
+var _relief = 0
+var _sound = {}
+var _steps = {}
+var _sweep = {}
+var _checked: Dictionary = {}
+var _patrol_recent: Array[Vector3] = []
+var _patrol_goal: Variant = null
+var _watched_at = -INF
+var _distracted = false
+var _route: Array[Vector3] = []
+var _planned_goal: Variant = null
+var _replan_at = 0.0
+var _route_visible = false
+var _route_origin = Vector3.ZERO
+var _route_goal: Variant = null
+var _random = RandomNumberGenerator.new()
+
+# Última posición que pudo percibir y temporizadores de acecho y distracción.
+var _seen_point = Vector3.ZERO
+var _seen_heading = Vector3.ZERO
+var _seen_until = -INF
+var _perceive_at = 0.0
+var _sees_player = false
+var _flank: Variant = null
+var _flank_at = 0.0
+var _front_watch = 0.0
+var _throw_at = -INF
+var _windup_start = 0.0
+var _windup_end = -INF
+var _windup_ball: Node3D
+var _cover_until = -INF
+var _cover: Variant = null
+var _illusion_at = -INF
+var _illusion_started = -INF
+var _illusion: Node3D
+var _illusion_head: Node3D
+var _illusion_ink: StandardMaterial3D
+var _illusion_mask: StandardMaterial3D
+var _events: Array[Dictionary] = []
+
+# Articulaciones y materiales procedurales, compartidos con la vista del editor.
+var _body: Node3D
+var _head: Node3D
+var _jaw: Node3D
+var _mouth: MeshInstance3D
+var _bite: Node3D
+var _eye: Node3D
+var _gut: Node3D
+var _loose_hem: Node3D
+var _arms: Array = []
+var _legs: Array = []
+var _spare_arm: Node3D
+var _spare_elbow: Node3D
+var _spare_palm: Node3D
+var _mouth_threads: MultiMesh
+var _sphere: SphereMesh
+var _segment: CylinderMesh
+var _fiber: CylinderMesh
+var _cloth_map: ImageTexture
+var _cloth_normal: ImageTexture
+var _swatches: Dictionary = {}
+var _stride = 0.0
+var _intent = 0.0
+var _step_weight = 0.0
+var _listen_weight = 0.0
+var _pose_elapsed = 0.0
+var _jaw_sample = -1.0
+var _capture: Node3D
+var _sleeves: Array = []
+var _rip: MultiMeshInstance3D
+var _scraps: MultiMeshInstance3D
+var _drops: MultiMeshInstance3D
+var _tethers: MultiMeshInstance3D
+var _capture_origin = Vector3.ZERO
+
+func _ready() -> void:
+	_random.randomize()
+	if not is_instance_valid(_body):
+		_build_creature()
+
+# Actualiza el mapa navegable al cruzar una puerta o recuperarse de un ataque.
+# Respeta un breve margen de seguridad antes de volver a habilitar la captura.
+func reset(hotel: Node3D, player_pos: Vector3, hard: bool, progress: int = 0, captures: int = 0, initial: bool = true) -> void:
+	_hotel = hotel
+	_hard = hard
+	_progress = clampi(progress, 0, 3)
+	_relief = 0 if hard else clampi(captures - 1, 0, 3)
+	clock = 0.0
+	grace = 7.5 if initial else 1.5
+	_sound.clear()
+	_steps.clear()
+	_sweep.clear()
+	_checked.clear()
+	_patrol_recent.clear()
+	_route.clear()
+	_anchors.clear()
+	_patrol_goal = null
+	_planned_goal = null
+	_replan_at = 0.0
+	_route_goal = null
+	_watched_at = -INF
+	_distracted = false
+	_clear_director()
+	mode = "patrol"
+	tactic = ""
+	moving = false
+	var start = _flat(player_pos)
+	var nearest = _flat(position)
+	var farthest = start
+	var hidden: Array[Vector3] = []
+	var find_new = initial or not _hotel.walkable(nearest, 0.26) or nearest.distance_to(start) < 1.5
+	for point: Vector3 in _hotel.anchors:
+		if not _hotel.walkable(point, 0.27):
+			continue
+		_anchors.append(point)
+		if not find_new:
+			continue
+		var distance = point.distance_to(start)
+		if distance > farthest.distance_to(start):
+			farthest = point
+		if distance > 4.2 and not _hotel.clear_path(start, point):
+			hidden.append(point)
+	if find_new:
+		position = hidden[_random.randi_range(0, hidden.size() - 1)] if not hidden.is_empty() else farthest
+	visible = true
+	_reset_pose()
+
+# Los lotes de eventos se consumen una sola vez. Un cambio de ala no conserva
+# advertencias, señuelos ni proyectiles pendientes de la anterior.
+func take_events() -> Array[Dictionary]:
+	var pending = _events
+	_events = []
+	return pending
+
+func _clear_director() -> void:
+	_seen_until = -INF
+	_seen_heading = Vector3.ZERO
+	_perceive_at = 0.0
+	_sees_player = false
+	_flank = null
+	_flank_at = 0.0
+	_front_watch = 0.0
+	_throw_at = grace + (2.0 if _hard else 3.0)
+	_windup_end = -INF
+	if is_instance_valid(_windup_ball):
+		_windup_ball.hide()
+	_cover_until = -INF
+	_cover = null
+	_illusion_at = grace + (0.85 if _hard else 1.6)
+	_events.clear()
+	_hide_illusion()
+
+# La persecución se sostiene con visión a ras del suelo y una memoria corta.
+# Tras una esquina sigue el último punto percibido y luego registra la zona.
+func _observe_player(player: Vector3, bright: bool) -> void:
+	if clock < _perceive_at:
+		return
+	_perceive_at = clock + 0.14
+	var sight = 15.0 if bright else 10.5
+	_sees_player = position.distance_squared_to(player) <= sight * sight and _hotel.clear_path(position, player)
+	if _sees_player:
+		var movement = player - _seen_point
+		if clock <= _seen_until and movement.length_squared() > 0.06:
+			_seen_heading = movement.normalized()
+		elif clock > _seen_until:
+			_seen_heading = Vector3.ZERO
+		_seen_point = player
+		_seen_until = clock + (5.2 if _hard else 4.1)
+
+# Si está delante, elige un punto del cono trasero. Solo persigue al cuerpo
+# directamente cuando ya tiene la espalda a tiro o no hay hueco para rodear.
+func _pursuit_goal(forward: Vector3) -> Variant:
+	if clock > _seen_until:
+		return null
+	var relative = position - _seen_point
+	var behind = relative.dot(forward) < -0.62
+	if not _sees_player or behind or relative.length_squared() < 0.90:
+		return _seen_point if relative.length_squared() > 0.018 else null
+	if clock < _flank_at:
+		return _flank if _flank != null else _seen_point
+	_flank_at = clock + 0.38
+	_flank = null
+	var best = INF
+	for anchor in _anchors:
+		var offset = anchor - _seen_point
+		var depth = offset.dot(forward)
+		if depth > -0.85 or depth < -4.4 or offset.length_squared() > 21.0:
+			continue
+		var travel = position.distance_to(anchor)
+		var score = travel + absf(depth + 1.9) * 0.62 + absf(offset.cross(forward).y) * 0.26
+		if score < best and _hotel.clear_path(_seen_point, anchor, 0.24):
+			best = score
+			_flank = anchor
+	return _flank if _flank != null else _seen_point
+
+# Al llegar al último punto visto, cambia de persecución a búsqueda local.
+# Los ruidos más recientes conservan prioridad sobre esa pista visual.
+func _finish_visual_track() -> void:
+	if _sees_player or _seen_until == -INF:
+		return
+	if clock <= _seen_until and position.distance_squared_to(_seen_point) > ARRIVAL * ARRIVAL:
+		return
+	_seen_until = -INF
+	if not _sound.is_empty():
+		return
+	_sweep = {"center": _seen_point, "direction": _seen_heading,
+		"expires": clock + 3.2, "goal": null, "visited": [_seen_point], "retry": clock + 0.28}
+	_mark_checked(_seen_point)
+
+# La lectura de cámara la calcula el controlador. El cono de la linterna
+# continúa siendo una segunda forma de detener el avance de la criatura.
+func _turn_towards(point: Vector3, delta: float, pace: float) -> void:
+	var heading = _flat(point - position)
+	if heading.length_squared() > 0.002:
+		rotation.y = lerp_angle(rotation.y, atan2(heading.x, heading.z), clampf(delta * pace, 0.0, 1.0))
+
+func _choose_cover(player: Vector3, forward: Vector3) -> Variant:
+	var choice: Variant = null
+	var best = INF
+	for anchor in _anchors:
+		var travel = position.distance_squared_to(anchor)
+		var relative = anchor - player
+		if travel < 1.0 or travel > 52.0 or relative.length_squared() < 16.0:
+			continue
+		var score = sqrt(travel) - clampf(relative.dot(forward), -3.0, 2.0) * 0.17
+		if score < best and not _hotel.clear_path(player, anchor):
+			best = score
+			choice = anchor
+	# Si todo el pasillo queda expuesto, elige un ancla tras la lanzadora.
+	if choice == null:
+		for anchor in _anchors:
+			var relative = anchor - position
+			var slip = relative.dot((position - player).normalized())
+			if slip > 1.7 and slip < 5.5 and absf(relative.cross(forward).y) < 2.3:
+				var score = absf(slip - 2.8) + absf(relative.cross(forward).y) * 0.44
+				if score < best:
+					best = score
+					choice = anchor
+	return choice
+
+# La bola se anuncia con un gesto inmóvil. Sale de la mano hacia un punto
+# concreto, y la IA busca cobertura en vez de repetir el ataque enseguida.
+func _try_yarn(delta: float, player: Vector3, forward: Vector3, watched: bool, entangled: bool) -> bool:
+	var offset = position - player
+	var distance = offset.length()
+	var good_angle = distance > THROW_MIN and distance < THROW_MAX and offset.dot(forward) > distance * 0.78
+	if _windup_end > -INF:
+		if not watched or not good_angle or entangled:
+			_windup_end = -INF
+			_throw_at = clock + 2.7
+			_windup_ball.hide()
+			return false
+		mode = "frozen"
+		tactic = "windup"
+		_turn_towards(player, delta, 9.0)
+		var phase = clampf((clock - _windup_start) / (_windup_end - _windup_start), 0.0, 1.0)
+		_yarn_pose(phase)
+		if clock >= _windup_end:
+			_events.append({"kind": "yarn", "from": _windup_ball.global_position, "target": player + Vector3.UP * 1.26})
+			_windup_ball.hide()
+			_windup_end = -INF
+			_throw_at = clock + (9.5 if _hard else 13.0)
+			_cover_until = clock + 3.1
+			_cover = _choose_cover(player, forward)
+		return true
+	if entangled or clock < _throw_at or _front_watch < 0.32 or not good_angle:
+		return false
+	if not _hotel.clear_path(position, player):
+		return false
+	_windup_start = clock
+	_windup_end = clock + (0.70 if _hard else 0.86)
+	mode = "frozen"
+	tactic = "windup"
+	_show_windup_ball()
+	_events.append({"kind": "windup", "at": position + Vector3.UP * 1.4})
+	return true
+
+# La propia mano enseña la bola antes de lanzarla. Se reutiliza en el
+# siguiente aviso en vez de crear y destruir el modelo en cada ataque.
+func _show_windup_ball() -> void:
+	if not is_instance_valid(_windup_ball):
+		_windup_ball = _joint(_arms[1].grip, Vector3(0.0, -0.035, 0.067), "Bola de estambre preparada")
+		var fiber = _surface("#a75453")
+		_oval(_windup_ball, _surface("#6c263c"), Vector3.ZERO, Vector3(0.121, 0.110, 0.125))
+		var loop = TorusMesh.new()
+		loop.inner_radius = 0.108
+		loop.outer_radius = 0.125
+		loop.rings = 8
+		loop.ring_segments = 6
+		for pose in [Vector3(0.18, 0.7, 0.41), Vector3(-0.69, 0.11, -0.62), Vector3(0.98, 0.17, 0.51)]:
+			_mesh(_windup_ball, loop, fiber, Vector3.ZERO, Vector3.ONE).rotation = pose
+	_windup_ball.show()
+
+func _yarn_pose(phase: float) -> void:
+	var gather = smoothstep(0.0, 0.64, phase)
+	var release = smoothstep(0.74, 1.0, phase)
+	_head.rotation = Vector3(-0.03 + gather * 0.13, -0.11, 0.13 - release * 0.32)
+	_body.rotation = Vector3(-0.13 * gather + 0.4 * release, 0.22 * gather - 0.34 * release, -0.12)
+	_reach(_arms[1], 1.0, Vector3(0.47 - release * 0.29, 1.39 + gather * 0.37, 0.23 + release * 0.69))
+	_hand_pose(_arms[1], gather * (1.0 - release), release * 0.65, 1.0)
+
+# El señuelo conserva la silueta y textura de la criatura con unas pocas
+# mallas. No tiene colisión, no captura y las paredes lo pueden ocultar.
+func _build_illusion() -> void:
+	_illusion = _joint(self, Vector3.ZERO, "Silueta residual")
+	_illusion.top_level = true
+	_illusion_ink = _surface("#4c3e39").duplicate()
+	_illusion_mask = _surface("#91806c").duplicate()
+	for material in [_illusion_ink, _illusion_mask]:
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.emission_enabled = false
+	_oval(_illusion, _illusion_ink, Vector3(0.0, 1.46, 0.0), Vector3(0.26, 0.42, 0.15)).rotation.z = -0.14
+	_span(_illusion, _illusion_ink, Vector3(-0.13, 1.15, 0.0), Vector3(-0.17, 0.15, 0.06), 0.18)
+	_span(_illusion, _illusion_ink, Vector3(0.12, 1.11, 0.0), Vector3(0.19, 0.09, -0.04), 0.175)
+	_span(_illusion, _illusion_ink, Vector3(-0.18, 1.69, -0.01), Vector3(-0.44, 0.62, 0.027), 0.15)
+	_span(_illusion, _illusion_ink, Vector3(0.21, 1.66, 0.0), Vector3(0.31, 0.72, 0.11), 0.14)
+	_span(_illusion, _illusion_ink, Vector3(-0.12, 1.39, 0.06), Vector3(-0.28, 0.22, 0.22), 0.083)
+	_illusion_head = _joint(_illusion, Vector3(-0.06, 2.06, 0.04))
+	_oval(_illusion_head, _illusion_mask, Vector3.ZERO, Vector3(0.153, 0.219, 0.113))
+	_span(_illusion_head, _illusion_ink, Vector3(-0.071, 0.037, 0.09), Vector3(0.059, 0.051, 0.099), 0.038)
+	_span(_illusion_head, _illusion_ink, Vector3(0.055, 0.153, 0.045), Vector3(0.11, -0.139, 0.061), 0.074)
+	_illusion.hide()
+
+func _hide_illusion() -> void:
+	_illusion_started = -INF
+	if is_instance_valid(_illusion):
+		_illusion.hide()
+
+func _update_illusion(player: Vector3, forward: Vector3, visible_to_camera: bool, distance_sq: float, reduced_motion: bool) -> void:
+	if _illusion_started > -INF:
+		var age = (clock - _illusion_started) / ILLUSION_LIFETIME
+		if age >= 1.0 or _illusion.position.distance_squared_to(player) < 16.0:
+			_hide_illusion()
+			return
+		# La caída de opacidad es gradual. Con movimiento reducido permanece quieta.
+		var density = (0.93 if reduced_motion else lerpf(0.62, 0.93, smoothstep(0.0, 0.19, age))) * (1.0 - smoothstep(0.69, 1.0, age))
+		_illusion_ink.albedo_color = Color(Color("#4c3e39"), density)
+		_illusion_mask.albedo_color = Color(Color("#91806c"), density)
+		if not reduced_motion:
+			_illusion_head.rotation.z = -0.15 + sin(age * 5.0) * 0.16
+		return
+	if clock < _illusion_at or not visible_to_camera or distance_sq < 60.0 or distance_sq > 270.0:
+		return
+	var real_direction = (position - player).normalized()
+	var choice: Variant = null
+	var best = INF
+	for anchor in _anchors:
+		var offset = anchor - player
+		var distance = offset.length()
+		if distance < 6.7 or distance > 14.6 or anchor.distance_squared_to(position) < 7.84:
+			continue
+		var bearing = offset / distance
+		var separation = absf(bearing.cross(real_direction).y)
+		if bearing.dot(forward) < 0.84 or separation < 0.12:
+			continue
+		var score = absf(distance - 10.0) + absf(separation - 0.28) * 3.4
+		if score < best and _hotel.clear_path(player, anchor):
+			best = score
+			choice = anchor
+	if choice == null:
+		_illusion_at = clock + 2.1
+		return
+	if not is_instance_valid(_illusion):
+		_build_illusion()
+	_illusion.position = choice
+	_illusion.rotation.y = atan2(player.x - choice.x, player.z - choice.z)
+	_illusion_head.rotation.z = -0.15
+	_illusion_started = clock
+	_illusion_at = clock + (10.3 if _hard else 14.1)
+	_illusion.show()
+	_events.append({"kind": "illusion", "at": choice + Vector3.UP * 1.35})
+func _flat(point: Vector3) -> Vector3:
+	return Vector3(point.x, 0.0, point.z)
+
+# Descarta ruidos fuera de alcance antes de comprobar paredes. Una señal
+# reciente y fuerte atrasa la sustitución por un ruido incidental.
+func hear(origin: Vector3, kind: String, strength: float = 1.0) -> bool:
+	if not is_instance_valid(_hotel):
+		return false
+	var point = _flat(origin)
+	var response: Array = SOUNDS.get(kind, SOUNDS.walk)
+	var reach: float = response[0] * strength * (1.0 + (0.09 if _hard else 0.0) + _progress * 0.022 - _relief * 0.02)
+	var distance_squared = position.distance_squared_to(point)
+	if reach <= 0.0 or distance_squared > reach * reach:
+		return false
+	var muffled = not _hotel.clear_path(position, point)
+	if muffled:
+		reach *= 0.86 if kind in ["door", "clatter"] else 0.74
+	if distance_squared > reach * reach:
+		return false
+	var is_step = kind in ["walk", "run"]
+	if is_step:
+		_follow_steps(point)
+	elif kind == "door":
+		_steps.clear()
+	var track = _steps.duplicate() if is_step else {}
+	var weight: float = (response[1] + track.get("evidence", 0) * 0.10) * (1.0 - 0.24 * sqrt(distance_squared) / reach)
+	if not _sound.is_empty() and clock < _sound.expires and _sound.weight - (clock - _sound.time) * 0.42 > weight + 0.25:
+		return true
+	var listen_until = clock
+	var already_tracking = not _sound.is_empty() and _sound.point.distance_squared_to(point) < 2.56
+	if not already_tracking and muffled and response[3] == "inspect" and distance_squared > 2.25:
+		listen_until += 0.20 if _hard else 0.30
+	_sound = {"point": point, "time": clock, "expires": clock + response[2] + (0.8 if _hard else 0.0) + _progress * 0.16,
+		"state": response[3], "weight": weight, "track": track, "listen_until": listen_until}
+	_sweep.clear()
+	_patrol_goal = null
+	return true
+
+# Estima sentido y ritmo únicamente a partir de pasos consecutivos.
