@@ -1132,3 +1132,243 @@ func _build_swarm(bounds: Rect2) -> void:
 
 
 ## Carga materiales que se reutilizan aunque cambie el plano.
+func _make_palette() -> void:
+	_palette.clear()
+	_texture_variants.clear()
+	_thread_mesh.size = Vector3(0.066, 0.012, 0.015)
+	_strand_mesh.size = Vector3.ONE
+	_sphere_shape.radius = 1.0
+	_sphere_shape.height = 2.0
+	_sphere_shape.radial_segments = 12
+	_sphere_shape.rings = 6
+	_weave_normal = _woven_roughness()
+	_palette.wallpaper = _material("wallpaper", Color.WHITE, 0.91)
+	_palette.velvet = _material("velvet", Color("#edc5c7"), 0.91)
+	_palette.lining = _material("lining", Color("#d7a6aa"), 0.85)
+	_palette.tile = _material("tile", Color.WHITE, 0.65)
+	_palette.carpet = _material("carpet", Color.WHITE, 0.93)
+	_palette.ceiling = _material("ceiling", Color("#a69eac"), 0.86)
+	_palette.binding = _material("binding", Color("#614250"), 0.93)
+	_palette.piping = _material("piping", Color("#9d7270"), 0.86)
+	_palette.ink = _material("understitch", Color("#352836"), 0.88)
+	_palette.note = _material("note", Color("#ffe7b9"), 0.93)
+	_palette.thread = _material("thread", Color("#d3aa8a"), 0.81)
+	_palette.swatch = _material("swatch", Color("#98a692"), 0.93)
+	_palette.painting = _material("painting", Color.WHITE, 0.71)
+	_palette.portrait = _material("portrait", Color.WHITE, 0.76)
+	_palette.rust = _material("rust", Color("#876251"), 0.64, 0.25)
+	_palette.transom = _material("transom", Color("#afa982"), 0.42)
+	_palette.membrane = _material("membrane", Color("#a3565c"), 0.38)
+	_palette.stainedLinen = _material("stainedLinen", Color("#cbb591"), 0.74)
+	_palette.seam = _material("understitch", Color("#38212b"), 0.44)
+	_palette.vein = _material("ceiling", Color("#73434a"), 0.43)
+	_palette.wet = _material("", Color("#641e36"), 0.19)
+	_palette.wet.clearcoat_enabled = true
+	_palette.wet.clearcoat = 0.79
+	_palette.wet.clearcoat_roughness = 0.13
+	_palette.inside_seam = _material("membrane", Color("#58203a"), 0.62)
+	_palette.inside_seam.metallic_specular = 0.23
+	_palette.frayed_hem = _material("stainedLinen", Color("#db878c"), 0.76)
+	_palette.frayed_hem.metallic_specular = 0.29
+	_palette.fresh_thread = _material("thread", Color("#e47380"), 0.45)
+	_palette.dirty_twine = _material("thread", Color("#cfaa99"), 0.68)
+	_palette.guide_thread = _material("stainedLinen", Color("#9eac94"), 0.87)
+	_palette.spilled_wall = _stain(true)
+	_palette.spilled_floor = _stain(false)
+	_palette.puddle = _material("puddle", Color(0.49, 0.44, 0.36, 0.79), 0.20)
+	_palette.puddle.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_palette.bug = _material("bug", Color.WHITE, 0.73)
+	_palette.bug.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	_palette.bug.alpha_scissor_threshold = 0.24
+
+
+## Construye una superficie con textura, rugosidad y relieve ajustables.
+func _material(key_name: String, color: Color, roughness: float, metallic: float = 0.0) -> StandardMaterial3D:
+	var mat = StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = roughness
+	mat.metallic = metallic
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var texture_path = WEAVE + key_name + ".png"
+	if not key_name.is_empty() and ResourceLoader.exists(texture_path):
+		mat.albedo_texture = load(texture_path)
+	elif not key_name.is_empty() and ResourceLoader.exists(WEAVE + "felt.png"):
+		mat.albedo_texture = load(WEAVE + "felt.png")
+	if key_name in ["wallpaper", "velvet", "lining", "carpet", "ceiling", "stainedLinen", "binding", "membrane"]:
+		mat.normal_enabled = true
+		mat.normal_texture = _weave_normal
+		mat.normal_scale = 0.49 if key_name in ["wallpaper", "lining", "carpet"] else 0.34
+	return mat
+
+
+## Genera la variación de relieve propia del tejido.
+func _woven_roughness() -> ImageTexture:
+	const SIZE = 128
+	var image = Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGB8)
+	for y in SIZE:
+		var angle_y = y * TAU / 8.0
+		for x in SIZE:
+			var angle_x = x * TAU / 8.0
+			var nx = cos(angle_x) * (0.19 + cos(angle_y * 0.5) * 0.09) + cos(angle_x * 2.0) * 0.032
+			var ny = sin(angle_y) * (0.18 + sin(angle_x * 0.5) * 0.08) + sin(angle_y * 2.0) * 0.033
+			var normal = Vector3(nx, ny, 1.0).normalized()
+			image.set_pixel(x, y, Color(normal.x * 0.5 + 0.5, normal.y * 0.5 + 0.5, normal.z * 0.5 + 0.5))
+	image.generate_mipmaps(true)
+	return ImageTexture.create_from_image(image)
+
+
+## Genera y reutiliza manchas para paredes o suelo.
+func _stain(is_wall: bool) -> StandardMaterial3D:
+	const SIZE = 128
+	const CURD = Color("#6d2335")
+	const SOAKED = Color("#451121")
+	const SHEEN = Color("#7c3a44")
+	var noise = FastNoiseLite.new()
+	noise.seed = 1457 if is_wall else 6392
+	noise.frequency = 0.085
+	noise.fractal_octaves = 3
+	var image = Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGBA8)
+	for y in SIZE:
+		var vertical = float(y) * 2.0 / (SIZE - 1) - 1.0
+		for x in SIZE:
+			var horizontal = float(x) * 2.0 / (SIZE - 1) - 1.0
+			var clots = noise.get_noise_2d(x, y)
+			var edge = Vector2(horizontal, vertical).length()
+			var pattern = 1.0 - edge * 0.99 + clots * 0.67
+			if is_wall:
+				var spread = 0.24 + exp(-pow(vertical * 2.1 + 0.72, 2)) * 0.69
+				var seam = horizontal + 0.08 * sin(vertical * 7.0) + 0.044 * cos(vertical * 21.0)
+				var drop = sin(x * 0.56) * 0.2 + cos(x * 0.28 + sin(vertical * 2.1)) * 0.27
+				pattern = 1.0 - absf(seam) / spread * 0.84 - absf(vertical + 0.18) * 0.35 + clots * 0.53 + drop * maxf(0, vertical) * 0.95
+			var frame = 1.0 - smoothstep(0.68, 0.98, maxf(absf(horizontal), absf(vertical)))
+			var coverage = smoothstep(0.085, 0.63, pattern) * frame
+			var color = SOAKED.lerp(CURD, smoothstep(-0.23, 0.30, clots))
+			color = color.lerp(SHEEN, smoothstep(0.30, 0.52, clots))
+			color.a = coverage * (0.69 + 0.30 * smoothstep(0.40, 0.88, pattern))
+			image.set_pixel(x, y, color)
+	image.generate_mipmaps()
+	var mat = _material("", Color.WHITE, 0.32 if is_wall else 0.19)
+	mat.albedo_texture = ImageTexture.create_from_image(image)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.clearcoat_enabled = true
+	mat.clearcoat = 0.62
+	mat.clearcoat_roughness = 0.17
+	return mat
+
+
+## Obtiene una variante de material con la escala de textura adecuada.
+func _repeated(key_name: String, repeat: Vector2) -> StandardMaterial3D:
+	if repeat.is_equal_approx(Vector2.ONE):
+		return _palette[key_name]
+	var cache_key = "%s:%d,%d" % [key_name, roundi(repeat.x * 50), roundi(repeat.y * 50)]
+	if not _texture_variants.has(cache_key):
+		var material: StandardMaterial3D = _palette[key_name].duplicate()
+		material.uv1_scale = Vector3(repeat.x, repeat.y, 1)
+		_texture_variants[cache_key] = material
+	return _texture_variants[cache_key]
+
+
+## Orienta un objeto de utilería según la normal de la pared.
+func _face(parent: Node3D, position_at: Vector3, normal: Vector3) -> Node3D:
+	var result = Node3D.new()
+	result.position = position_at
+	result.rotation.y = atan2(normal.x, normal.z)
+	parent.add_child(result)
+	return result
+
+
+## Instancia una malla con su material en el nodo padre indicado.
+func _mesh(parent: Node3D, color: String, shape: Mesh, at: Vector3) -> MeshInstance3D:
+	var node = MeshInstance3D.new()
+	node.mesh = shape
+	node.material_override = _palette[color]
+	node.position = at
+	parent.add_child(node)
+	return node
+
+
+## Escala la caja compartida con el tamaño solicitado.
+func _box(parent: Node3D, color: String, at: Vector3, size: Vector3) -> MeshInstance3D:
+	if not _box_shapes.has(size):
+		var shape := BoxMesh.new()
+		shape.size = size
+		_box_shapes[size] = shape
+	var piece := _mesh(parent, color, _box_shapes[size], at)
+	if minf(size.x, minf(size.y, size.z)) < 0.026 and maxf(size.x, maxf(size.y, size.z)) < 0.42:
+		piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return piece
+
+
+## Monta una superficie vertical con su repetición de textura.
+func _quad(parent: Node3D, color: String, at: Vector3, size: Vector2, repeat: Vector2) -> MeshInstance3D:
+	var mesh = QuadMesh.new()
+	mesh.size = size
+	var node = _mesh(parent, color, mesh, at)
+	node.material_override = _repeated(color, repeat)
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+## Monta una superficie horizontal con su repetición de textura.
+func _plane(parent: Node3D, color: String, at: Vector3, size: Vector2, repeat: Vector2) -> MeshInstance3D:
+	var mesh = PlaneMesh.new()
+	mesh.size = size
+	var node = _mesh(parent, color, mesh, at)
+	node.material_override = _repeated(color, repeat)
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return node
+
+
+## Reutiliza la malla redonda y escala sus radios.
+func _sphere(parent: Node3D, color: String, at: Vector3, radius: Vector3) -> MeshInstance3D:
+	var node = _mesh(parent, color, _sphere_shape, at)
+	node.scale = radius
+	return node
+
+
+## Dibuja un anillo decorativo de tela.
+func _ring(parent: Node3D, color: String, at: Vector3, radius: float, thickness: float) -> MeshInstance3D:
+	var shape = TorusMesh.new()
+	shape.inner_radius = radius - thickness
+	shape.outer_radius = radius + thickness
+	shape.rings = 16
+	shape.ring_segments = 7
+	var ring = _mesh(parent, color, shape, at)
+	ring.rotation.x = PI * 0.5
+	return ring
+
+
+## Añade texto tridimensional a una puerta o indicador.
+func _label(parent: Node3D, title: String, at: Vector3, color: Color) -> void:
+	var label = Label3D.new()
+	label.text = title
+	label.font_size = 48
+	label.modulate = color
+	label.outline_size = 0
+	label.pixel_size = 0.0035
+	label.shaded = true
+	label.position = at
+	parent.add_child(label)
+
+
+## Agrupa puntadas de tamaño y separación constantes.
+func _stitches(parent: Node3D, from: Vector3, to: Vector3, spacing: float) -> void:
+	var distance = from.distance_to(to)
+	var count = floori(distance / spacing)
+	if count <= 0:
+		return
+	var shape = MultiMesh.new()
+	shape.transform_format = MultiMesh.TRANSFORM_3D
+	shape.mesh = _thread_mesh
+	shape.instance_count = count
+	var angle = atan2(to.y - from.y, to.x - from.x)
+	for index in count:
+		var point = from.lerp(to, (float(index) + 0.5) / count)
+		var basis = Basis(Vector3.BACK, angle + sin(index * 2.97) * 0.32)
+		shape.set_instance_transform(index, Transform3D(basis, point))
+	var stitches = MultiMeshInstance3D.new()
+	stitches.multimesh = shape
+	stitches.material_override = _palette.thread
+	stitches.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(stitches)
