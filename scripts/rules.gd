@@ -290,3 +290,58 @@ static func claim_rewards(run: Dictionary) -> int:
 
 
 # Devuelve el documento disponible del ala y su lectura según la rama elegida.
+static func get_archive_record(run: Dictionary) -> Variant:
+	var index = _wing_index(run)
+	if index >= ARCHIVE.size():
+		return null
+	var record = ARCHIVE[index]
+	if run.archive.entries.any(func(entry): return entry.id == record.id):
+		return null
+	return {
+		"id": record.id,
+		"title": record.title,
+		"body": record.get(run.archive.branch, record.body),
+	}
+
+
+# Cierra el arco del archivo al reunir los documentos y elegir una investigación.
+static func _complete_archive(run: Dictionary) -> void:
+	var archive = run.archive
+	if archive.completed or archive.branch == null or archive.entries.size() < 2:
+		return
+	archive.completed = true
+	archive.ending = BRANCHES[archive.branch]
+	_award(run, 26)
+	if archive.branch == "restore":
+		run.rewardBattery += 30
+
+
+# Archiva el hallazgo y aplica su recompensa sin duplicar lecturas.
+static func read_archive_record(run: Dictionary) -> Variant:
+	var record = get_archive_record(run)
+	if record == null:
+		return null
+	run.archive.entries.push_back(record)
+	_award(run, 20)
+	_complete_archive(run)
+	return record
+
+
+# Fija una decisión única entre testimonios e instalación auxiliar.
+static func choose_archive_branch(run: Dictionary, branch: String) -> bool:
+	if not BRANCHES.has(branch) or run.archive.branch != null or run.archive.entries.is_empty():
+		return false
+	run.archive.branch = branch
+	_complete_archive(run)
+	return true
+
+
+# La rama de testimonios desbloquea una pista extra para el patrón actual.
+static func get_archive_hint(run: Dictionary) -> Variant:
+	var index = _wing_index(run)
+	if not run.archive.completed or run.archive.branch != "investigate" or index >= run.puzzles.size():
+		return null
+	return run.puzzles[index].hint
+
+
+# El primer aviso de apagón cambia el recorrido. Avisos repetidos no lo vuelven a mutar.
