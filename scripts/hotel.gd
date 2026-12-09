@@ -317,3 +317,205 @@ func set_blackout(enabled: bool) -> void:
 
 
 ## Programa la animación decorativa sin mover la simulación de la partida.
+func _process(delta: float) -> void:
+	if Engine.is_editor_hint():
+		return
+	if not _reduced_motion:
+		_breath += delta
+	if _blackout:
+		_blackout_age += delta
+	if not _detail_active:
+		return
+	var cloth_step := floori(_breath * 30.0)
+	if cloth_step != _cloth_frame:
+		_cloth_frame = cloth_step
+		_update_textiles()
+	var frame = floori(_breath * 13.0)
+	if frame != _atmosphere_frame:
+		_atmosphere_frame = frame
+		_update_swarm()
+
+
+## Mueve tela, costuras y gotas usando el reloj ambiental.
+func _update_textiles() -> void:
+	for item in _wet_surfaces:
+		var surface: Node3D = item.node
+		var amplitude = sin(_breath * 1.1 + float(item.offset)) * 0.045
+		surface.scale = Vector3(1.0 - amplitude * 0.35, 1.0 + amplitude, 1.0 + amplitude)
+		item.drip.position.y = -0.31 - fposmod(_breath * 0.49 + float(item.offset), 0.97)
+	for item in _ruptures:
+		var pulse = pow(0.5 + 0.5 * sin(_breath * item.rate + item.phase), 3.0)
+		item.node.scale = Vector3(0.96 + pulse * 0.07, 1.0, 0.92 + pulse * 0.22)
+		var drop = fposmod(_breath * 0.46 + item.phase, 1.22)
+		item.drip.position.y = -0.53 - drop
+		item.drip.scale.y = 0.025 + drop * 0.039
+	for item in _hanging:
+		var gait = _breath * 0.41 + item.phase
+		item.node.rotation.z = sin(gait) * 0.045
+		item.node.rotation.x = cos(gait * 0.72) * 0.035
+
+
+## Actualiza en lote las posiciones de insectos.
+func _update_swarm() -> void:
+	if not is_instance_valid(_swarm):
+		return
+	_swarm.visible = not _blackout or (not _reduced_motion and _blackout_age < 0.72)
+	if not _swarm.visible:
+		return
+	for index in _insects.size():
+		var insect = _insects[index]
+		var scurry = _blackout_age * 1.5 if _blackout else 0.0
+		var creep = 0.045 * (1.0 + sin(_breath * 1.4 + insect.phase)) + scurry
+		var drift = insect.drift * (0.58 + scurry * 2.3)
+		var at: Vector3 = insect.origin + insect.normal * creep + insect.side * drift
+		var angle = insect.phase + sin(_breath * 2.0 + insect.phase) * 0.56
+		var frame = Basis(Vector3.UP, angle).scaled(Vector3(insect.size, 1, insect.size * 1.22))
+		_swarm.multimesh.set_instance_transform(index, Transform3D(frame, at))
+
+
+## Consulta la cuadrícula y la huella del mobiliario.
+func _open(point: Vector3) -> bool:
+	var flat = Vector2(point.x, point.z)
+	return _floor.has(Vector2i(floori(point.x), floori(point.z))) and not _obstacle.has_point(flat)
+
+
+## Elige una celda conectada cercana a una posición continua.
+func _nearest_open_cell(point: Vector3) -> Vector2i:
+	var center = Vector2i(floori(point.x), floori(point.z))
+	if walkable(cell_center(center), 0.24) and clear_path(point, cell_center(center)):
+		return center
+	var best = Vector2i(10000, 10000)
+	var distance = INF
+	for candidate in cells:
+		var middle = cell_center(candidate)
+		var candidate_distance = middle.distance_squared_to(Vector3(point.x, 0.0, point.z))
+		if candidate_distance < distance and walkable(middle, 0.24):
+			distance = candidate_distance
+			best = candidate
+	return best
+
+
+## Agrupa segmentos de borde contiguos en paredes largas.
+func _boundary_runs() -> Array[Dictionary]:
+	var chains: Dictionary = {}
+	for cell in cells:
+		for direction in NEIGHBORS:
+			if _floor.has(cell + direction):
+				continue
+			var lateral = direction.y != 0
+			var offset = cell.x if lateral else cell.y
+			var fixed = cell.y + maxi(0, direction.y) if lateral else cell.x + maxi(0, direction.x)
+			var chain = Vector3i(int(lateral), fixed, -(direction.x + direction.y))
+			if not chains.has(chain):
+				chains[chain] = []
+			chains[chain].append(offset)
+	var result: Array[Dictionary] = []
+	for chain: Vector3i in chains:
+		var starts: Array = chains[chain]
+		starts.sort()
+		var first = int(starts[0])
+		var end = first
+		starts.append(10000)
+		for offset in starts:
+			if offset == end:
+				end += 1
+				continue
+			var middle = (first + end) * 0.5
+			result.append({
+				"at": Vector3(middle, 0.0, chain.y) if chain.x else Vector3(chain.y, 0.0, middle),
+				"normal": Vector3(0.0, 0.0, chain.z) if chain.x else Vector3(chain.z, 0.0, 0.0),
+				"width": float(end - first),
+			})
+			first = offset
+			end = offset + 1
+	return result
+
+
+## Aplica materiales, molduras y daños a un tramo de pared.
+func _draw_wall(wall: Dictionary, wing: int) -> void:
+	var strip = _face(_body, wall.at, wall.normal)
+	var width = float(wall.width)
+	_hanging_wall(strip, width + 0.012)
+	_quad(strip, "lining", Vector3(0, 0.49, 0.022), Vector2(width, 0.98), Vector2(width / 1.38, 1.0))
+	_box(strip, "binding", Vector3(0, 0.075, 0.027), Vector3(width, 0.15, 0.06))
+	_box(strip, "piping", Vector3(0, 0.98, 0.035), Vector3(width, 0.075, 0.076))
+	_box(strip, "binding", Vector3(0, HEIGHT - 0.09, 0.035), Vector3(width, 0.18, 0.08))
+	_stitches(strip, Vector3(-width * 0.5, 0.98, 0.079), Vector3(width * 0.5, 0.98, 0.079), 0.17)
+	_stitches(strip, Vector3(-width * 0.5, HEIGHT - 0.155, 0.079), Vector3(width * 0.5, HEIGHT - 0.155, 0.079), 0.24)
+	var offset = -width * 0.5 + 1.25
+	while offset < width * 0.5 - 0.66:
+		var position = strip.position + strip.basis.x * offset
+		var near_door = doors.any(func(door: Dictionary) -> bool: return position.distance_to(door.position) < 1.55)
+		if not near_door:
+			_painting(strip, offset, _rng.randf() > 0.53)
+			if width > 4.0 and offset + 1.3 < width * 0.5 and _rng.randf() < 0.55 and _wet_surfaces.size() < 2 + wing:
+				_wall_growth(strip, offset + 1.05)
+		offset += 4.15
+	_distress_wall(strip, width, wing)
+
+
+## Superpone el tejido que se abomba sobre la estructura.
+func _hanging_wall(strip: Node3D, width: float) -> void:
+	if not _wall_shapes.has(width):
+		_wall_shapes[width] = _woven_wall_mesh(width)
+	var model = _mesh(strip, "wallpaper", _wall_shapes[width], Vector3(0, HEIGHT * 0.5, 0))
+	model.material_override = _repeated("wallpaper", Vector2(width / 3.3, 1))
+	model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Construye o reutiliza la malla ondulada de un tramo.
+func _woven_wall_mesh(width: float) -> ArrayMesh:
+	var columns := ceili(width * 7.0)
+	var rows := 14
+	var points = PackedVector3Array()
+	var normals = PackedVector3Array()
+	var tangents = PackedFloat32Array()
+	var coords = PackedVector2Array()
+	var triangles = PackedInt32Array()
+	tangents.resize((rows + 1) * (columns + 1) * 4)
+	triangles.resize(rows * columns * 6)
+	for row in range(rows + 1):
+		var v = float(row) / rows
+		var y = v * HEIGHT - HEIGHT * 0.5
+		for column in range(columns + 1):
+			var u = float(column) / columns
+			var x = (u - 0.5) * width
+			var edge = clampf((width * 0.5 - absf(x)) * 9.0, 0.0, 1.0)
+			var furl = x * 3.4 + y * 0.78
+			var small_furl = x * 6.2 - y * 1.6
+			var sag = x * 1.34 + sin(y * 1.3) * 1.12
+			var fold = (sin(furl) * 0.025 + cos(small_furl) * 0.008 + cos(sag) * 0.019) * edge
+			var dx = (cos(furl) * 0.085 - sin(small_furl) * 0.0496 - sin(sag) * 0.0255) * edge
+			var dy = (cos(furl) * 0.0195 + sin(small_furl) * 0.0128 - sin(sag) * cos(y * 1.3) * 0.0277) * edge
+			points.append(Vector3(x, y, fold))
+			normals.append(Vector3(-dx, -dy, 1).normalized())
+			var tangent = Vector3(1.0, 0.0, dx).normalized()
+			var vertex := row * (columns + 1) + column
+			var offset := vertex * 4
+			tangents[offset] = tangent.x
+			tangents[offset + 1] = tangent.y
+			tangents[offset + 2] = tangent.z
+			tangents[offset + 3] = -1.0
+			coords.append(Vector2(u, 1.0 - v))
+			if row < rows and column < columns:
+				var below := vertex + columns + 1
+				var face := (row * columns + column) * 6
+				triangles[face] = vertex
+				triangles[face + 1] = below
+				triangles[face + 2] = vertex + 1
+				triangles[face + 3] = vertex + 1
+				triangles[face + 4] = below
+				triangles[face + 5] = below + 1
+	var arrays = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = points
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TANGENT] = tangents
+	arrays[Mesh.ARRAY_TEX_UV] = coords
+	arrays[Mesh.ARRAY_INDEX] = triangles
+	var cloth = ArrayMesh.new()
+	cloth.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return cloth
+
+
+## Coloca un marco cosido con su número y su normal de paso.
