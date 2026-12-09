@@ -1217,3 +1217,174 @@ func end_capture() -> void:
 
 # Evalúa la secuencia por tiempo absoluto para repetir la misma pose al
 # desplazar el cursor en el editor o al usar movimiento reducido.
+func pose_capture(target: Vector3, seconds: float, duration: float = CAPTURE_DURATION) -> void:
+	if not is_instance_valid(_body):
+		return
+	var heading = _flat(target - global_position)
+	if not heading.is_zero_approx():
+		rotation.y = atan2(heading.x, heading.z)
+	var p = clampf(seconds / maxf(0.1, duration), 0.0, 1.0)
+	var regard = smoothstep(0.012, 0.13, p)
+	var gather = smoothstep(0.025, GRAB - 0.03, p)
+	var grab = smoothstep(GRAB - 0.082, GRAB + 0.043, p)
+	var pull = smoothstep(0.235, LEFT_TEAR - 0.008, p)
+	var brace = _pulse(p, 0.345, 0.105)
+	var tear_left = _pulse(p, LEFT_TEAR + 0.024, 0.071)
+	var tear_right = _pulse(p, RIGHT_TEAR + 0.027, 0.082)
+	var feed = smoothstep(0.588, BITE - 0.008, p)
+	var bite_down = smoothstep(BITE - 0.020, BITE + 0.028, p)
+	var release = smoothstep(0.93, 1.0, p)
+	var full_motion = duration >= 3.0
+	var tension = smoothstep(0.23, 0.42, p) * (1.0 - smoothstep(0.47, 0.57, p))
+	var tremor = sin(seconds * 38.0) * tension * 0.016 if full_motion else 0.0
+	var chew = _pulse(p, 0.82, 0.055) * 0.44 + _pulse(p, 0.91, 0.064) * 0.54
+	var opening = smoothstep(0.49, 0.693, p) * (1.0 - bite_down) * 0.93 + chew * (1.0 - release)
+	var twitch = tear_left * 0.10 - tear_right * 0.15
+	var lunge = _pulse(p, BITE + 0.011, 0.081)
+	if is_instance_valid(_capture) and not heading.is_zero_approx():
+		var travel = 0.12 * grab - 0.12 * pull - 0.052 * brace + 0.085 * feed + 0.16 * lunge
+		global_position = _capture_origin + _flat(target - _capture_origin).normalized() * travel
+	_body.position = Vector3(-0.043 * pull + 0.11 * tear_left - 0.096 * tear_right, -0.068 * gather - 0.076 * brace - 0.159 * feed - 0.080 * lunge, tremor)
+	_body.rotation = Vector3(0.065 + 0.10 * grab - 0.13 * brace + 0.23 * feed + 0.14 * lunge, -0.12 * pull + 0.23 * tear_left - 0.27 * tear_right + 0.13 * feed, -0.069 * regard + twitch)
+	_head.rotation = Vector3(0.08 - 0.17 * regard + 0.14 * brace - 0.05 * feed + 0.23 * lunge, 0.22 * regard - 0.26 * grab - 0.16 * tear_left + 0.16 * tear_right - 0.21 * feed, 0.19 - 0.39 * regard - twitch - 0.08 * feed)
+	_eye.position = Vector3(-0.057 - 0.013 * regard + 0.024 * grab - 0.021 * feed, 0.065 + 0.007 * regard - 0.011 * feed, 0.166)
+	_loose_hem.rotation = Vector3(0.1 + 0.53 * _pulse(p, 0.58, 0.30), 0.4 * twitch, 0.58 * twitch + sin(seconds * 5.7) * 0.12)
+	_gut.scale = Vector3(1.0 + 0.14 * gather + 0.09 * chew, 1.0 - 0.11 * feed, 1.0 + 0.24 * feed + 0.13 * brace)
+	_open_mouth(clampf(0.13 + opening + 0.074 * tension - 0.10 * lunge, 0.022, 1.0), true)
+	# El brazo izquierdo de la criatura queda frente a la manga derecha de la cámara.
+	var lift = _body.to_local(mouth_world()) + Vector3(-0.018, -0.078 - 0.055 * bite_down, 0.067)
+	var right_cuff = Vector3(-0.217 - 0.14 * pull - 0.23 * tear_right, 0.91 + 0.57 * grab + 0.05 * brace - 0.13 * tear_right, 0.1 + 0.79 * grab - 0.26 * tear_right)
+	_reach(_arms[0], -1.0, right_cuff.lerp(lift, feed))
+	var left_cuff = Vector3(0.25 + 0.19 * pull + 0.24 * tear_left, 0.85 + 0.57 * grab - 0.11 * brace - 0.21 * tear_left, 0.10 + 0.74 * grab - 0.24 * tear_left)
+	var discard = smoothstep(LEFT_TEAR + 0.04, 0.70, p)
+	_reach(_arms[1], 1.0, left_cuff.lerp(Vector3(0.39, 0.88, 0.56), discard))
+	_hand_pose(_arms[0], 0.13 + grab * 0.77 - feed * 0.22 - release * 0.26, 0.24 * gather * (1.0 - grab), -1.0)
+	_hand_pose(_arms[1], 0.10 + grab * 0.82 - discard * 0.86, 0.24 * gather + 0.22 * discard, 1.0)
+	_legs[0].hip.rotation = Vector3(-0.26 * grab + 0.10 * brace, -0.12 * pull, -0.14 * tear_right)
+	_legs[0].knee.rotation.x = 0.30 * grab + 0.17 * feed
+	_legs[1].hip.rotation = Vector3(0.22 * grab - 0.20 * feed, 0.12 * tear_left, 0.19 * tear_left)
+	_legs[1].knee.rotation.x = 0.13 * feed
+	_spare_arm.rotation = Vector3(-0.045 - 0.61 * grab - 0.17 * brace + 0.23 * feed, 0.12 * regard + 0.30 * pull - 0.31 * tear_left, -0.17 * grab)
+	_spare_elbow.rotation.x = -0.15 * grab - 0.32 * pull + 0.56 * tear_left + 0.43 * feed
+	_spare_palm.rotation = Vector3(0.09 + 0.45 * tear_left, 0.34 * grab, 0.12 + 0.38 * twitch)
+	if is_instance_valid(_capture):
+		_draw_capture_arms(p, tremor)
+
+func _pulse(p: float, center: float, width: float) -> float:
+	return smoothstep(center - width, center, p) * (1.0 - smoothstep(center, center + width, p))
+
+# Las mangas se prenden al agarre al inicio y se separan en dos tiempos.
+func _draw_capture_arms(p: float, tremor: float) -> void:
+	var grab = smoothstep(0.055, GRAB + 0.084, p)
+	var feed = smoothstep(0.588, BITE + 0.018, p)
+	var chew = smoothstep(BITE - 0.018, BITE + 0.11, p)
+	var origins: Array[Vector3] = []
+	var mouth = _capture.to_local(mouth_world())
+	for index in range(2):
+		var sleeve: Dictionary = _sleeves[index]
+		var side = index * 2.0 - 1.0
+		var tear = LEFT_TEAR if index == 0 else RIGHT_TEAR
+		var strain = smoothstep(0.21 + index * 0.045, tear, p)
+		var detach = smoothstep(tear, tear + 0.118, p)
+		var stumble = _pulse(p, tear + 0.037, 0.087) * side
+		var start = Vector3(side * 0.305 + stumble * 0.039, -0.66 + grab * 0.04, -0.34)
+		var point = Vector3(side * (0.14 + 0.11 * grab + 0.071 * strain), -0.78 + 0.56 * grab + 0.106 * strain, -0.48 - grab * 0.29)
+		var pin = _capture.to_local(grip_world(-side))
+		pin = Vector3(clampf(pin.x - side * 0.021, -0.65, 0.65), clampf(pin.y - 0.043, -0.53, 0.31), clampf(pin.z + 0.036, -1.35, -0.53))
+		point = point.lerp(pin, smoothstep(GRAB - 0.045, GRAB + 0.091, p))
+		point.x += tremor * side * 1.25
+		point.y += tremor * 0.66
+		var tear_origin = start.lerp(point, 0.34)
+		origins.append(tear_origin)
+		var stump_move = smoothstep(tear - 0.012, tear + 0.095, p)
+		var stump_retreat = smoothstep(0.60, 0.98, p)
+		sleeve.stump.position = tear_origin + Vector3(side * (0.018 * stump_move + 0.22 * stump_retreat), -0.10 * stump_move - 0.29 * stump_retreat, 0.043 * stump_move)
+		sleeve.stump.quaternion = Quaternion(Vector3.UP, (point - start).normalized())
+		sleeve.stump.scale = Vector3.ONE * stump_move
+		sleeve.stump.visible = stump_move >= 0.02 and p < 0.98
+		var base = start
+		var shrink = 1.0
+		if index == 0:
+			var fall = smoothstep(tear + 0.07, 0.76, p)
+			point += Vector3(-0.50 * fall, -0.77 * fall * fall, -0.28 * fall)
+			base = base.lerp(point + Vector3(-0.11, -0.25, 0.20), detach)
+		else:
+			point = point.lerp(mouth, feed)
+			point.y += 0.093 * sin(feed * PI)
+			shrink -= chew * 0.95
+			base = base.lerp(point + Vector3(side * 0.13 * (1.0 - feed), -0.29 * shrink - 0.046, 0.22 * shrink), detach)
+		var span = point - base
+		var length = maxf(0.04, span.length())
+		sleeve.arm.position = base
+		sleeve.arm.quaternion = Quaternion(Vector3.UP, span.normalized())
+		sleeve.arm.scale = Vector3(shrink, 1.0, shrink)
+		sleeve.fabric.scale = Vector3(0.25 - 0.025 * strain * (1.0 - detach), length, 0.207 - 0.018 * strain * (1.0 - detach))
+		sleeve.fabric.position.y = length * 0.5
+		sleeve.wrist.position.y = length
+		sleeve.wrist.rotation.x = 0.30 * strain - 0.14 * detach - 0.47 * feed
+		for finger_index in range(sleeve.fingers.size()):
+			var finger = sleeve.fingers[finger_index]
+			finger.rotation.x = -0.64 * grab * (1.0 - strain) + 0.46 * strain - 0.72 * detach
+			finger.rotation.z = (finger_index - 1.5) * (0.10 + 0.16 * strain)
+		var torn_bloom = smoothstep(tear, tear + 0.025, p)
+		sleeve.torn.scale = Vector3.ONE * torn_bloom
+		sleeve.torn.rotation.x = PI
+		sleeve.torn.visible = torn_bloom >= 0.02
+		sleeve.arm.visible = p < (0.79 if index == 0 else 0.91)
+	_draw_link_threads(p, origins)
+	_draw_particles(_rip, p, origins, mouth, 0)
+	_draw_particles(_scraps, p, origins, mouth, 1)
+	_draw_particles(_drops, p, origins, mouth, 2)
+
+# Interpola las hebras que todavía unen el puño con la tela que se rompe.
+func _draw_link_threads(p: float, origins: Array[Vector3]) -> void:
+	var batch = _tethers.multimesh
+	_tethers.visible = p > 0.28 and p < RIGHT_TEAR + 0.13
+	if not _tethers.visible:
+		return
+	for index in range(batch.instance_count):
+		var side = index % 2
+		var sleeve: Dictionary = _sleeves[side]
+		var tear = LEFT_TEAR if side == 0 else RIGHT_TEAR
+		var offset = Vector3(cos(index * 2.39), 0.0, sin(index * 2.39)) * 0.053
+		var load = smoothstep(0.27 + 0.025 * side, tear - 0.025, p)
+		var loose = smoothstep(tear, tear + 0.047, p)
+		var thickness = lerpf(0.0055 * load, 0.012 * _pulse(p, tear + 0.035, 0.043 + (index % 4) * 0.011), loose)
+		var start = origins[side] + offset + Vector3(0.0, 0.0, 0.081 * (1.0 - loose))
+		var wrist = _capture.to_local(sleeve.wrist.global_position)
+		var finish: Vector3 = (wrist.lerp(sleeve.arm.position, loose) + offset * 0.72) + Vector3(0.0, 0.0, 0.061 * (1.0 - loose))
+		var transform = _span_transform(start, finish, thickness, thickness) if thickness > 0.001 and start.distance_squared_to(finish) > 0.001 else Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), start)
+		batch.set_instance_transform(index, transform)
+
+# Coloca cada resto con una trayectoria reproducible, sin añadir cuerpos físicos.
+func _draw_particles(particles: MultiMeshInstance3D, p: float, origins: Array[Vector3], mouth: Vector3, kind: int) -> void:
+	particles.visible = p >= LEFT_TEAR and p < 0.99
+	if not particles.visible:
+		return
+	var batch = particles.multimesh
+	var hidden = Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), Vector3.ZERO)
+	for index in range(batch.instance_count):
+		var side = index % 2
+		var near_bite = kind == 2 and index >= batch.instance_count * 0.66
+		var trigger = BITE if near_bite else LEFT_TEAR if side == 0 else RIGHT_TEAR
+		var age = (p - trigger - (index % 7) * 0.002) / (0.43 if kind == 2 else 0.45)
+		var envelope = smoothstep(0.0, 0.055, age) * (1.0 - smoothstep(0.42, 0.96, age))
+		if envelope < 0.001:
+			batch.set_instance_transform(index, hidden)
+			continue
+		var angle = index * 2.399963 + kind * 0.87
+		var launch = Vector3(cos(angle) * (0.36 + (index % 13) * 0.060) + (side * 2 - 1) * 0.28,
+			0.37 + sin(angle * 0.39) * 0.38 + (index % 11) * 0.042, -0.24 + sin(angle) * 0.49)
+		var origin = mouth if near_bite else origins[side]
+		var time = clampf(age, 0.0, 1.0)
+		var location = origin + launch * time - Vector3.UP * time * time * 1.36
+		var length = (0.027 + (index % 9) * 0.012) * envelope
+		var spin = Vector3(index * 0.42 + 2.0 * time, index * -0.31, index * 0.25 + time * 4.3)
+		var size = Vector3(0.01 * envelope, length, 0.01 * envelope)
+		if kind == 1:
+			size = Vector3(length * 0.41, length * 0.72, envelope * 0.005)
+		if kind == 2:
+			var drop = (0.004 + (index % 5) * 0.0025) * envelope
+			size = Vector3(drop, drop * (1.3 + time * 1.8), drop * 0.82)
+		var basis = Basis.from_euler(spin).scaled_local(size)
+		batch.set_instance_transform(index, Transform3D(basis, location))
