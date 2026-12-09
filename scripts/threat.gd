@@ -1003,3 +1003,97 @@ func _open_mouth(amount: float, force: bool = false) -> void:
 		var strand_width = 0.005 + 0.008 * pow(1.0 - amount, 1.7)
 		_mouth_threads.set_instance_transform(index, _span_transform(start, end, strand_width, strand_width))
 
+func _reset_pose() -> void:
+	_stride = 0.0
+	_intent = 0.0
+	_step_weight = 0.0
+	_listen_weight = 0.0
+	_pose_elapsed = 0.0
+	_body.position = Vector3.ZERO
+	_body.rotation = Vector3.ZERO
+	_head.rotation = Vector3(0.07, 0.04, 0.19)
+	_eye.position = Vector3(-0.057, 0.065, 0.166)
+	_loose_hem.rotation = Vector3.ZERO
+	_gut.scale = Vector3.ONE
+	_open_mouth(0.17)
+	for index in range(2):
+		var side = index * 2.0 - 1.0
+		_arms[index].shoulder.rotation = Vector3(0, 0, side * 0.21)
+		_arms[index].elbow.rotation = Vector3(-0.26, 0, 0)
+		_hand_pose(_arms[index], 0.10, 0.08, side)
+		_legs[index].hip.rotation = Vector3(0, 0, side * 0.04)
+		_legs[index].knee.rotation = Vector3.ZERO
+	_spare_arm.rotation = Vector3(-0.035, 0.04, -0.035)
+	_spare_elbow.rotation = Vector3(-0.05, 0.02, 0.01)
+	_spare_palm.rotation = Vector3(0.10, 0, 0.12)
+
+# Mezcla la marcha, el arrastre y la pose de escucha según la intención.
+func _walk_pose(delta: float, distance: float, blackout: bool) -> void:
+	var urgent = mode in ["chase", "pursuit", "retreat"] or tactic == "intercept"
+	var searching = mode in ["inspect", "search"]
+	var near = clampf(1.0 - distance / 7.0, 0.0, 1.0)
+	var intent = 0.82 + near * 0.18 if urgent else (0.26 + near * 0.34 if searching else near * 0.28)
+	_intent = lerpf(_intent, intent, minf(1.0, delta * 6.0))
+	_step_weight = lerpf(_step_weight, 1.0 if moving else 0.0, minf(1.0, delta * 7.0))
+	_listen_weight = lerpf(_listen_weight, 1.0 if tactic == "listen" else 0.0, minf(1.0, delta * 7.5))
+	_stride += delta * lerpf(1.3, 4.4 + _intent * 2.8 + (0.45 if blackout else 0.0), _step_weight)
+	var drag = pow(0.5 + 0.5 * sin(_stride * 0.84), 1.65)
+	var drop = pow(maxf(0.0, sin(_stride - 0.8)), 7.0) * _step_weight
+	var jerk = pow(sin(_stride * 1.75), 7.0)
+	for index in range(2):
+		var swing = sin(_stride + index * PI) * _step_weight
+		var side = index * 2.0 - 1.0
+		var reach = _intent * (0.18 if index else 0.55)
+		_arms[index].shoulder.rotation = Vector3(swing * (0.25 if index else 0.14) - reach - (0.03 if index else 0.16),
+			side * (0.09 + _intent * 0.16), side * (0.22 + _intent * 0.12 + absf(swing) * 0.08))
+		_arms[index].elbow.rotation.x = -0.24 - maxf(0.0, swing) * (0.30 if index else 0.16) - reach * 0.25
+		if distance < 12.0:
+			_hand_pose(_arms[index], 0.12 + drag * 0.26 + _listen_weight * 0.38, 0.13 + absf(swing) * 0.04, side)
+		_legs[index].hip.rotation.x = -swing * (0.32 + _intent * 0.11) if index else (0.12 + _step_weight * 0.26) + swing * 0.085
+		_legs[index].knee.rotation.x = maxf(0.0, swing) * (0.43 + _intent * 0.12) if index else 0.12 + drag * _step_weight * 0.10
+	_body.position = Vector3(sin(_stride * 0.5) * 0.024 * _step_weight, -0.043 - drop * 0.047, 0)
+	_body.rotation = Vector3(0.1 + _intent * 0.11 + drag * 0.04, jerk * 0.055, -0.10 + sin(_stride) * 0.049)
+	_head.rotation = Vector3(-_body.rotation.x + 0.032 + jerk * 0.09 - _listen_weight * 0.14, sin(_stride * 0.46) * (0.39 if searching else 0.10),
+		-_body.rotation.z + 0.11 + jerk * 0.19 + _listen_weight * 0.28)
+	_eye.position.x = -0.057 + sin(_stride * 0.46 - 0.58) * 0.013
+	_loose_hem.rotation = Vector3(0.16 + sin(_stride - 0.3) * 0.25 * _step_weight + drag * 0.09, -drag * 0.2, jerk * 0.17)
+	_gut.scale.y = 1.0 + 0.11 * drag
+	_spare_arm.rotation = Vector3(-0.09 - drag * 0.23 - _intent * 0.12, 0.09 + sin(_stride * 0.68) * 0.36, -0.028)
+	_spare_elbow.rotation.x = -0.055 + drag * 0.28
+	_spare_palm.rotation.z = 0.15 + cos(_stride * 1.65) * 0.36
+	_open_mouth(0.17 + _intent * (0.30 + drop * 0.29) + maxf(0.0, jerk) * 0.07 - _listen_weight * 0.15)
+
+# Pose manual del Inspector. No avanza el reloj de la IA ni emite un ataque.
+func preview_pose(seconds: float, captured: bool = false) -> void:
+	if not is_instance_valid(_body):
+		_build_creature()
+	if captured:
+		pose_capture(global_position + global_transform.basis.z, seconds, CAPTURE_DURATION)
+	else:
+		_stride = seconds * 2.1
+		_walk_pose(0.0, 2.7, false)
+
+func grip_world(side: float) -> Vector3:
+	return _arms[0 if side < 0 else 1].grip.global_position
+
+func mouth_world() -> Vector3:
+	return _bite.global_position
+
+# Resuelve hombro y codo con longitudes fijas para sostener el contacto con la manga.
+func _reach(arm: Dictionary, side: float, target: Vector3) -> void:
+	const UPPER = 0.476
+	const LOWER = 0.48
+	var toward: Vector3 = target - arm.shoulder.position
+	var distance = clampf(toward.length(), 0.18, UPPER + LOWER - 0.009)
+	toward = toward.normalized()
+	var outward = Vector3(side, -0.66, -0.13)
+	var elbow_direction = (outward - toward * outward.dot(toward)).normalized()
+	var span = (UPPER * UPPER - LOWER * LOWER + distance * distance) / (2.0 * distance)
+	var bend = sqrt(maxf(0.0, UPPER * UPPER - span * span))
+	var upper = toward * span + elbow_direction * bend
+	var lower = toward * distance - upper
+	var shoulder = Quaternion(Vector3.DOWN, upper.normalized())
+	arm.shoulder.quaternion = shoulder
+	arm.elbow.quaternion = Quaternion(Vector3.DOWN, (shoulder.inverse() * lower).normalized())
+
+# Crea los brazos del jugador y sus restos sobre el espacio de la cámara.
