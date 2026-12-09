@@ -396,3 +396,167 @@ static func choose_ending(run: Dictionary, choice: String) -> bool:
 
 
 # Crea el ritual a partir del grabado y la dificultad. Si ya existe, reutiliza su avance.
+static func get_trial(run: Dictionary) -> Variant:
+	if run.phase != "key":
+		return null
+	if run.trial != null:
+		return run.trial
+	var trial = TRIALS[run.keys.size()].duplicate()
+	var pattern_seed = int(run.key)
+	var hard = run.difficulty in ["hard", "difícil"]
+	trial.hard = hard
+	trial.profile = posmod(pattern_seed, ROLLER_RHYTHMS.size())
+	trial.progress = 0.0
+	trial.complete = false
+	match trial.id:
+		"knots":
+			trial.total = 6.0 if hard else 5.0
+			trial.solution = _knot_pattern(pattern_seed, int(trial.total))
+		"roller":
+			trial.total = 5.0 if hard else 4.0
+		"seam":
+			trial.total = 3.82 if hard else 3.36
+	run.trial = trial
+	return trial
+
+
+# Los tres primeros nudos forman una firma. Los siguientes la recuerdan en orden distinto.
+static func _knot_pattern(pattern_seed: int, length: int) -> Array:
+	var motif = KNOTS[posmod(pattern_seed, KNOTS.size())]
+	var pattern = motif.duplicate()
+	var offset = 1 if posmod(pattern_seed, KNOTS.size() * 2) >= KNOTS.size() else 0
+	pattern.append(motif[offset])
+	pattern.append(motif[1 - offset])
+	if length > pattern.size():
+		pattern.append(motif[2])
+	return pattern
+
+
+# El reloj de la interfaz empieza de nuevo al tocar la estación. Las puntadas hechas quedan.
+static func reset_trial_timing(trial: Dictionary) -> void:
+	trial.erase("lastPulse")
+	trial.erase("lastSurge")
+
+
+# El instante visible y las comprobaciones de entrada usan el mismo ciclo y la misma ventana.
+static func roller_beat(elapsed: float = 0.0, trial: Variant = null) -> Dictionary:
+	var time = maxf(0.0, elapsed) if is_finite(elapsed) else 0.0
+	var cycle = floori(time / BEAT_CYCLE)
+	var phase = time - cycle * BEAT_CYCLE
+	var profile = int(trial.get("profile", 0)) if trial != null else 0
+	var hard = bool(trial.get("hard", false)) if trial != null else false
+	var rhythm = ROLLER_RHYTHMS[posmod(profile, ROLLER_RHYTHMS.size())]
+	for index in range(rhythm.size()):
+		var start: float = rhythm[index][0]
+		var real_beat: bool = rhythm[index][1]
+		var window = (0.39 if hard else 0.50) if real_beat else 0.35
+		if phase >= start and phase < start + window:
+			return {
+				"active": real_beat, "beat": index + 1, "cycle": cycle, "phase": phase,
+				"decoy": not real_beat, "token": cycle * rhythm.size() + index,
+			}
+	return {"active": false, "beat": 0, "cycle": cycle, "phase": phase, "decoy": false, "token": -1}
+
+
+# La UI consume señales en lugar de reconstruir su propio temporizador.
+static func trial_signal(trial: Variant, elapsed: float) -> Dictionary:
+	if trial == null:
+		return _signal("", "wait")
+	var time = maxf(0.0, elapsed) if is_finite(elapsed) else 0.0
+	match trial.id:
+		"knots":
+			return _knot_signal(trial, time)
+		"roller":
+			var strike = roller_beat(time, trial)
+			if strike.active:
+				return _signal("Golpe del motor · Tira", "pull", "Tira una vez durante este golpe.", strike.token, "motor", true, "", strike.beat)
+			if strike.decoy:
+				return _signal("Rebote hueco", "decoy", "Es una imitación. Sostén la sábana.", strike.token, "stitch", false, "", strike.beat)
+			return _signal("Rodillo en espera", "wait", "Escucha el siguiente golpe.")
+		"seam":
+			return _seam_signal(trial, time)
+	return _signal("", "wait")
+
+
+# Los silencios entre puntadas impiden confundir dos nudos consecutivos.
+static func _knot_signal(trial: Dictionary, time: float) -> Dictionary:
+	if time < KNOT_START:
+		return _signal("Observa las puntadas", "show", "El tapiz reproducirá la firma.")
+	var position = (time - KNOT_START) / KNOT_SLOT
+	var index = floori(position)
+	if index >= trial.solution.size():
+		return _signal("Repite el patrón", "enter", "Puntada %d de %d" % [mini(int(trial.progress) + 1, trial.solution.size()), trial.solution.size()], -1, null, true)
+	var knot = str(trial.solution[index]) if fposmod(time - KNOT_START, KNOT_SLOT) < KNOT_FLASH else ""
+	return _signal("Puntada %d de %d" % [index + 1, trial.solution.size()], "show", "Nudo " + knot if not knot.is_empty() else "", index, "knot" if not knot.is_empty() else null, false, knot)
+
+
+# La respiración cambia por silla, pero siempre avisa antes de cerrar el respaldo.
+static func _seam_signal(trial: Dictionary, time: float) -> Dictionary:
+	var cycle = floori(time / SEAM_CYCLE)
+	var phase = time - cycle * SEAM_CYCLE
+	var profile = int(trial.get("profile", 0))
+	var calm = (1.42 if trial.get("hard", false) else 1.64) + profile * 0.095
+	if phase < calm:
+		return _signal("El respaldo afloja", "calm", "Mantén el agarre para abrir.", cycle * 3, null, true)
+	if phase < calm + 0.51:
+		return _signal("El respaldo se hincha · Suelta", "warning", "El pulso viene después de la respiración.", cycle * 3 + 1, "breath")
+	return _signal("El respaldo se cierra", "pulse", "Espera a que vuelva a aflojar.", cycle * 3 + 2, "strain")
+
+
+# Cada señal comparte forma para simplificar el HUD y los subtítulos.
+static func _signal(label: String, phase: String, detail: String = "", token: int = -1,
+		cue: Variant = null, active: bool = false, knot: String = "", beat: int = 0) -> Dictionary:
+	return {"label": label, "detail": detail, "phase": phase, "token": token,
+		"cue": cue, "active": active, "knot": knot, "beat": beat}
+
+
+# Estandariza el resultado de cada entrada, incluidos sonido, pánico y ruido para La Descosida.
+static func _reaction(trial: Variant, success: bool = false, message: String = "",
+		stress: float = 0.0, noise: float = 0.0, cue: Variant = null) -> Dictionary:
+	return {
+		"success": success,
+		"complete": trial != null and trial.complete,
+		"message": message,
+		"stress": stress,
+		"noise": noise,
+		"cue": cue,
+	}
+
+
+# Limita el progreso al máximo aceptado y marca cuándo queda expuesta la llave.
+static func _advance(trial: Dictionary, amount: float) -> void:
+	trial.progress = minf(trial.total, trial.progress + amount)
+	trial.complete = trial.progress >= trial.total
+
+
+# La reproducción da paso a la memoria. Un error hace ruido y permite retomar el mismo nudo.
+static func _feel_knot(trial: Dictionary, action: String, elapsed: float) -> Dictionary:
+	if _knot_signal(trial, elapsed).phase == "show":
+		return _reaction(trial, false, "Espera a que termine el patrón.")
+	if action != trial.solution[int(trial.progress)]:
+		return _reaction(trial, false,
+			"El nudo falso te sopla entre los dedos. Oyes tu respiración por encima del pasillo.",
+			0.16, 6.0, "wet")
+	_advance(trial, 1.0)
+	var message = "El tapiz devuelve la llave y la puntada torcida de tu muñeca." if trial.complete else "Nudo liberado. Sigue con el siguiente."
+	return _reaction(trial, true, message, 0.0, 0.8, "knot")
+
+
+# Un golpe grave oculta un único tirón. Los rebotes y la espera no permiten progresar.
+static func _pull_sheet(trial: Dictionary, elapsed: float) -> Dictionary:
+	var beat = roller_beat(elapsed, trial)
+	var pulse: int = beat.token
+	if beat.decoy:
+		return _reaction(trial, false, "El rebote atrapa el borde. Espera el golpe grave.", 0.10, 4.6, "stitch")
+	if not beat.active:
+		return _reaction(trial, false,
+			"El rodillo está en silencio. El tirón resuena en el pasillo.", 0.12, 7.0, "wet")
+	if trial.get("lastPulse", -1) == pulse:
+		return _reaction(trial, false, "La tela sigue tensa. Espera al siguiente golpe.")
+	trial.lastPulse = pulse
+	_advance(trial, 1.0)
+	var message = "Sacas la etiqueta con la llave. La prenda lleva tus iniciales." if trial.complete else "El golpe del motor cubre el tirón."
+	return _reaction(trial, true, message, 0.0, 0.75, "pull")
+
+
+# La respiración alterna apertura, advertencia y cierre. Los remates protegen lo ya liberado.
