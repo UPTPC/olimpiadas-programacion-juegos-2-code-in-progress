@@ -229,3 +229,101 @@ func show_menu() -> void:
 	ui.show_title()
 
 ## Crea una partida con sus datos de campaña, carga y reloj iniciales.
+func start_run(difficulty: String, seed_hint: int = -1) -> void:
+	run = Rules.create_run(difficulty, seed_hint)
+	journal.clear()
+	elapsed = 0.0
+	stress = 0.0
+	battery = 100.0
+	reserve = 0
+	captures = 0
+	reroutes = 0
+	flashlight = false
+	breath_at = 0.0
+	message = ""
+	sound_caption = ""
+	rebuild("start")
+	_set_screen("playing")
+	_say("Busca la nota junto al mostrador. Los repuestos se guardan para más tarde.", 5.0)
+	_update_hud()
+
+## Cambia la planta y restablece la ubicación solo cuando la geometría lo exige.
+func rebuild(reason: String) -> void:
+	var previous = location
+	var previous_threat = threat.position
+	var old_yaw = yaw
+	leave_trial()
+	yarn.reset()
+	if run.phase == "key":
+		Rules.get_trial(run)
+	hotel.build(run)
+	hotel.set_reduced_motion(prefs.reduced)
+	location = hotel.spawn
+	yaw = hotel.yaw
+	pitch = 0.0
+	if reason == "blackout" and hotel.walkable(previous, 0.26):
+		location = previous
+		yaw = old_yaw
+	bob = 0.0
+	step_meter = 0.0
+	var fresh = reason in ["start", "capture"]
+	threat.reset(hotel, location, run.difficulty == "hard", run.keys.size(), captures, fresh)
+	if not fresh and hotel.walkable(previous_threat, 0.34) and previous_threat.distance_to(location) > 2.8:
+		threat.position = previous_threat
+	threat.show()
+	grace_until = elapsed + (7.5 if fresh else 1.5)
+	monster_step_at = elapsed + 0.55
+	whisper_at = elapsed + randf_range(12, 24)
+	drip_at = elapsed + randf_range(3, 6)
+	phase_fade = 0.20 if reason != "start" else 0.0
+	blackout_at = elapsed + (randf_range(10.0, 15.0) if run.blackout else randf_range(23.0, 37.0))
+	warned = false
+	_refresh_interactions()
+	hud_delay = 0.0
+	target.clear()
+	_update_view()
+
+## Distribuye teclado, ratón y arrastre táctil según la pantalla activa.
+func _input(event: InputEvent) -> void:
+	if screen == "playing":
+		if event is InputEventMouseMotion:
+			var dragging = prefs.pointer_free and not touch_enabled() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or dragging:
+				_look(event.relative)
+		if event is InputEventScreenDrag and touch_enabled() and event.position.x > get_viewport().get_visible_rect().size.x * 0.29:
+			_look(event.relative * 1.7)
+	if event is InputEventKey:
+		var key = event.physical_keycode if event.physical_keycode != 0 else event.keycode
+		if screen == "playing" and key == KEY_E and not event.pressed:
+			hold_trial = false
+		if not event.pressed or event.echo:
+			return
+		if key == KEY_ESCAPE:
+			toggle_pause()
+			get_viewport().set_input_as_handled()
+		elif screen == "intro" and key in [KEY_ENTER, KEY_SPACE]:
+			ui.finish_studio_intro()
+			get_viewport().set_input_as_handled()
+		elif screen == "capture" and key in [KEY_ENTER, KEY_SPACE]:
+			finish_capture()
+			get_viewport().set_input_as_handled()
+		elif screen == "echo" and key == KEY_E:
+			advance_echo()
+			get_viewport().set_input_as_handled()
+		elif screen == "playing":
+			match key:
+				KEY_F: toggle_lamp()
+				KEY_B: use_battery()
+				KEY_J: open_journal()
+				KEY_E: touch_use(true)
+				KEY_C: leave_trial()
+				KEY_1, KEY_KP_1: _number_input("1")
+				KEY_2, KEY_KP_2: _number_input("2")
+				KEY_3, KEY_KP_3: _number_input("3")
+				_: return
+			get_viewport().set_input_as_handled()
+		elif screen == "journal" and key == KEY_J:
+			toggle_pause()
+			get_viewport().set_input_as_handled()
+
+## Convierte movimiento del puntero a orientación y limita la inclinación.
