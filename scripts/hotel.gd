@@ -167,3 +167,153 @@ func build(run: Dictionary, cutaway: bool = false) -> void:
 
 
 ## Comprueba el centro y el perímetro de un cuerpo contra la cuadrícula y el mostrador.
+func walkable(point: Vector3, radius: float = 0.25) -> bool:
+	if not _open(point):
+		return false
+	if radius <= 0.0:
+		return true
+	for at in COLLISION_RING:
+		if not _open(point + at * radius):
+			return false
+	return true
+
+
+## Muestrea el tramo para verificar que no atraviese paredes.
+func clear_path(from: Vector3, to: Vector3, radius: float = 0.0) -> bool:
+	var steps = maxi(1, ceili(Vector2(from.x - to.x, from.z - to.z).length() * 9.0))
+	for step in range(steps + 1):
+		if not walkable(from.lerp(to, float(step) / float(steps)), radius):
+			return false
+	return true
+
+
+## Busca una ruta entre celdas y devuelve puntos transitables al enemigo.
+func path(from: Vector3, to: Vector3) -> Array[Vector3]:
+	var result: Array[Vector3] = []
+	if clear_path(from, to, 0.24):
+		result.append(Vector3(to.x, 0.0, to.z))
+		return result
+	var source = _nearest_open_cell(from)
+	var target = _nearest_open_cell(to)
+	if not _floor.has(source) or not _floor.has(target):
+		return result
+	var queue: Array[Vector2i] = [source]
+	var parents = {source: source}
+	var cursor = 0
+	while cursor < queue.size() and not parents.has(target):
+		var cell = queue[cursor]
+		cursor += 1
+		for neighbor in _route_neighbors(cell):
+			if not parents.has(neighbor):
+				parents[neighbor] = cell
+				queue.append(neighbor)
+	if not parents.has(target):
+		return result
+	var next = target
+	while next != source:
+		result.push_front(cell_center(next))
+		next = parents[next]
+	var target_center = cell_center(target)
+	if result.is_empty() or not clear_path(from, result[0], 0.24):
+		result.push_front(cell_center(source))
+	if clear_path(target_center, to, 0.24) and target_center.distance_squared_to(to) > 0.01:
+		result.append(Vector3(to.x, 0.0, to.z))
+	return result
+
+
+## Reutiliza las conexiones válidas de una celda durante toda la planta.
+func _route_neighbors(cell: Vector2i) -> Array[Vector2i]:
+	if not _path_links.has(cell):
+		var nearby: Array[Vector2i] = []
+		var center := cell_center(cell)
+		for direction in NEIGHBORS:
+			var neighbor = cell + direction
+			if _floor.has(neighbor) and clear_path(center, cell_center(neighbor), 0.24):
+				nearby.append(neighbor)
+		_path_links[cell] = nearby
+	return _path_links[cell]
+
+
+## Convierte una coordenada de cuadrícula en una posición del mundo.
+func cell_center(cell: Vector2i) -> Vector3:
+	return Vector3(cell.x + 0.5, 0.0, cell.y + 0.5)
+
+
+## Controla el indicador para un documento que ya se leyó.
+func set_archive_visible(enabled: bool) -> void:
+	if is_instance_valid(_folder):
+		_folder.visible = enabled
+
+
+## Deja comprobar si el modelo del documento sigue disponible.
+func archive_is_visible() -> bool:
+	return is_instance_valid(_folder) and _folder.visible
+
+
+## Retira el repuesto de su alcoba y conserva el mueble vacío como referencia.
+func hide_battery(id: String) -> void:
+	if not _battery_models.has(id):
+		return
+	_battery_models[id].hide()
+	_battery_models.erase(id)
+	for index in battery_spots.size():
+		if battery_spots[index].id == id:
+			battery_spots.remove_at(index)
+			break
+
+
+## Oculta el marcador mientras se reproduce la escena o después de verla.
+func set_echo_visible(enabled: bool) -> void:
+	if is_instance_valid(_echo_model):
+		_echo_model.visible = enabled
+
+
+## Clasifica el suelo para elegir la variante de pisada.
+func surface_at(point: Vector3) -> String:
+	var flat := Vector2(point.x, point.z)
+	if _wet_cells.has(Vector2i(floori(point.x), floori(point.z))):
+		return "wet"
+	for section in _carpet_sections:
+		if section.has_point(flat):
+			return "carpet"
+	return "bare"
+
+
+## Refleja el avance numérico en la estación física.
+func update_trial_visual(progress: float) -> void:
+	if _trial_callback.is_valid():
+		_trial_callback.call(clampf(progress, 0.0, 1.0))
+
+
+## Aplica al objeto físico el mismo aviso que recibe el HUD. El material cambia solo al variar el estado.
+func set_trial_signal(indication: Dictionary) -> void:
+	var phase: String = indication.get("phase", "")
+	var knot: String = indication.get("knot", "")
+	if phase == _trial_phase and knot == _trial_knot:
+		return
+	_trial_phase = phase
+	_trial_knot = knot
+	if _trial_signal_callback.is_valid():
+		_trial_signal_callback.call(phase, knot)
+
+
+## Limita el movimiento decorativo y los cambios visuales intensos.
+func set_reduced_motion(enabled: bool) -> void:
+	_reduced_motion = enabled
+	_atmosphere_frame = -1
+
+
+## Suspende el detalle animado cuando no es visible.
+func set_detail_active(active: bool) -> void:
+	_detail_active = active
+
+
+## Propaga el apagón a los efectos de las telas.
+func set_blackout(enabled: bool) -> void:
+	if _blackout != enabled:
+		_blackout = enabled
+		_blackout_age = 0.0
+		_atmosphere_frame = -1
+
+
+## Programa la animación decorativa sin mover la simulación de la partida.
