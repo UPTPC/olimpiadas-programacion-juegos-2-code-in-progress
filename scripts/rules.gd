@@ -560,3 +560,45 @@ static func _pull_sheet(trial: Dictionary, elapsed: float) -> Dictionary:
 
 
 # La respiración alterna apertura, advertencia y cierre. Los remates protegen lo ya liberado.
+static func _open_seam(trial: Dictionary, context: Dictionary) -> Dictionary:
+	var dt: float = context.get("dt", 0.0)
+	dt = clampf(dt, 0.0, 0.2) if is_finite(dt) else 0.0
+	if dt == 0.0:
+		return _reaction(trial)
+	var elapsed: float = context.get("elapsed", 0.0)
+	elapsed = maxf(0.0, elapsed) if is_finite(elapsed) else 0.0
+	var airflow = _seam_signal(trial, elapsed)
+	if airflow.phase == "warning":
+		return _reaction(trial, false, "Suelta antes de que la tela vuelva a apretar.")
+	if airflow.phase == "pulse":
+		if trial.get("lastSurge", -1) == airflow.token:
+			return _reaction(trial)
+		trial.lastSurge = airflow.token
+		var checkpoint = floorf(trial.progress / SEAM_CHECKPOINT) * SEAM_CHECKPOINT
+		trial.progress = maxf(checkpoint, trial.progress - 0.34)
+		return _reaction(trial, false, "El respaldo cerró la abertura hasta el último remate.", 0.14, 5.9, "strain")
+	var stress: float = context.get("stress", 0.0)
+	stress = clampf(stress, 0.0, 1.0) if is_finite(stress) else 0.0
+	var previous = trial.progress
+	_advance(trial, dt * maxf(0.48, 1.0 - stress * 0.52))
+	var peeled = trial.complete or floori(trial.progress / SEAM_CHECKPOINT) > floori(previous / SEAM_CHECKPOINT)
+	var message = ""
+	if trial.complete:
+		message = "La voz se apaga cuando retiras la llave."
+	elif peeled:
+		message = "Un remate sostiene la abertura. Puedes soltar sin perderlo."
+	return _reaction(trial, true, message, dt * 0.024, 2.4 if peeled else 0.0, "seam" if peeled else null)
+
+
+# Envía la entrada al ritual activo y mantiene la misma forma de respuesta para todos.
+static func attempt_trial(trial: Variant, action: String, context: Dictionary = {}) -> Dictionary:
+	if trial == null or trial.complete:
+		return _reaction(trial)
+	if trial.id == "knots" and action in ["1", "2", "3"]:
+		var elapsed: float = context.get("elapsed", KNOT_START + KNOT_SLOT * trial.solution.size() + 0.01)
+		return _feel_knot(trial, action, maxf(0.0, elapsed) if is_finite(elapsed) else 0.0)
+	if trial.id == "roller" and action == "pull":
+		return _pull_sheet(trial, context.get("elapsed", 0.0))
+	if trial.id == "seam" and action == "hold":
+		return _open_seam(trial, context)
+	return _reaction(trial)
