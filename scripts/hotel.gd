@@ -519,3 +519,287 @@ func _woven_wall_mesh(width: float) -> ArrayMesh:
 
 
 ## Coloca un marco cosido con su número y su normal de paso.
+func _draw_door(spec: Array, record: Dictionary) -> void:
+	var normal = Vector3(spec[2], 0, spec[3])
+	var at = Vector3(spec[0], 0, spec[1])
+	var door = _face(_body, at + normal * 0.015, normal)
+	var is_exit = record.id == "exit"
+	var width = 1.94 if is_exit else 1.23
+	var height = 2.58 if is_exit else 2.36
+	_box(door, "ink", Vector3(0, height * 0.5, 0.045), Vector3(width + 0.27, height + 0.11, 0.11))
+	_box(door, "velvet", Vector3(0, height * 0.5, 0.107), Vector3(width, height, 0.058))
+	_box(door, "binding", Vector3(0, height + 0.045, 0.12), Vector3(width + 0.32, 0.15, 0.14))
+	for side in [-1.0, 1.0]:
+		var seam_x = side * (width * 0.5 + 0.053)
+		_box(door, "binding", Vector3(seam_x, height * 0.5, 0.123), Vector3(0.125, height, 0.13))
+		_box(door, "piping", Vector3(seam_x + 0.024 * side, height * 0.5, 0.188), Vector3(0.024, height, 0.028))
+		_stitches(door, Vector3(seam_x, 0.11, 0.197), Vector3(seam_x, height, 0.197), 0.115)
+	for panel_y in [height * 0.27, height * 0.70]:
+		_box(door, "binding", Vector3(0, panel_y, 0.146), Vector3(width - 0.31, 0.78, 0.048))
+		_quad(door, "lining", Vector3(0, panel_y, 0.177), Vector2(width - 0.41, 0.68), Vector2.ONE)
+		_stitches(door, Vector3(-width * 0.5 + 0.22, panel_y - 0.28, 0.19), Vector3(width * 0.5 - 0.22, panel_y - 0.28, 0.19), 0.10)
+	var plate_y = 2.79 if is_exit else 1.68
+	_box(door, "ink", Vector3(0, plate_y, 0.199), Vector3(0.77 if is_exit else 0.48, 0.24, 0.044))
+	_label(door, str(record.number), Vector3(0, plate_y, 0.227), Color("#b1be85") if is_exit else Color("#e0c1a1"))
+	var handle_x = 0.21 if is_exit else width * 0.34
+	_box(door, "rust", Vector3(handle_x, 1.0, 0.166), Vector3(0.068, 0.20, 0.044))
+	_ring(door, "thread", Vector3(handle_x, 1.0, 0.218), 0.05, 0.011)
+	if is_exit:
+		_box(door, "ink", Vector3(0, 2.12, 0.2), Vector3(1.12, 0.44, 0.08))
+		_quad(door, "transom", Vector3(0, 2.12, 0.247), Vector2(0.99, 0.33), Vector2.ONE)
+		for bar in [-0.245, 0.0, 0.245]:
+			_box(door, "rust", Vector3(bar, 2.12, 0.253), Vector3(0.024, 0.36, 0.037))
+	_weep_at_threshold(door, width, is_exit)
+	doors.append({
+		"id": record.id, "number": record.number,
+		"position": at + normal * 0.61, "normal": normal,
+	})
+
+
+## Pone una alfombra orientada por el pasillo y sus referencias de navegación.
+func _runner(rect: Array, index: int, service: bool) -> void:
+	var width = float(rect[1] - rect[0])
+	var length = float(rect[3] - rect[2])
+	var sideways = width > length
+	var run_width = 1.06 if service else 1.7 if index == 0 else 1.4
+	var run_length := maxf(width, length) - 0.36
+	var at = Vector3((rect[0] + rect[1]) * 0.5, 0.007 + index * 0.001, (rect[2] + rect[3]) * 0.5)
+	var rug = _plane(_body, "carpet", at, Vector2(run_width, run_length), Vector2(1.0, run_length / 2.55))
+	var rug_size := Vector2(run_length, run_width) if sideways else Vector2(run_width, run_length)
+	_carpet_sections.append(Rect2(Vector2(at.x, at.z) - rug_size * 0.5, rug_size))
+	if sideways:
+		rug.rotation.y = PI * 0.5
+	for side in [-1.0, 1.0]:
+		var seam_z = side * run_length * 0.5
+		_stitches(rug, Vector3(-run_width * 0.44, 0.004, seam_z), Vector3(run_width * 0.44, 0.004, seam_z), 0.115)
+	if service:
+		var route_threads: Array[Array] = []
+		for row in range(floori(run_length / 1.15)):
+			var marker_z := -run_length * 0.5 + 0.57 + row * 1.15
+			for side in [-1.0, 1.0]:
+				var left := Vector3(side * 0.34, 0.013, marker_z - 0.09)
+				var right := Vector3(side * 0.22, 0.013, marker_z + 0.09)
+				route_threads.append([left, right, 0.02])
+		_batch_strands(rug, "guide_thread", route_threads)
+
+
+## Añade un cuadro textil y variaciones de deterioro.
+func _painting(parent: Node3D, x: float, portrait: bool) -> void:
+	var frame = _face(parent, Vector3(x, 1.81, 0.066), Vector3.BACK)
+	frame.rotation.z = _rng.randf_range(-0.13, 0.13)
+	var size = Vector2(0.55, 0.70) if portrait else Vector2(0.74, 0.48)
+	_box(frame, "binding", Vector3.ZERO, Vector3(size.x + 0.09, size.y + 0.09, 0.058))
+	_quad(frame, "portrait" if portrait else "painting", Vector3(0, 0, 0.032), size, Vector2.ONE)
+	_stitches(frame, Vector3(-size.x * 0.45, -size.y * 0.52, 0.039), Vector3(size.x * 0.47, -size.y * 0.52, 0.039), 0.096)
+	if portrait:
+		var tear = _quad(frame, "spilled_wall", Vector3(0.017, -0.12, 0.039), Vector2(0.32, 0.39), Vector2.ONE)
+		tear.rotation.z = _detail_random.randf_range(-0.3, 0.3)
+		var cuts: Array[Array] = []
+		for index in 5:
+			var edge = Vector3(-0.16 + index * 0.079, 0.12, 0.043)
+			cuts.append([edge, edge + Vector3(0.027, -0.088, 0.003), 0.012])
+		_batch_strands(frame, "ink", cuts)
+
+
+## Modela bultos y remiendos que sobresalen de la pared.
+func _wall_growth(parent: Node3D, x: float) -> void:
+	var growth = _face(parent, Vector3(x, 1.44, 0.044), Vector3.BACK)
+	var m = _sphere(growth, "membrane", Vector3.ZERO, Vector3(0.36, 0.44, 0.077))
+	m.rotation.z = 0.21
+	_sphere(growth, "seam", Vector3(0.014, 0.0, 0.067), Vector3(0.055, 0.325, 0.019))
+	for index in 8:
+		var y = float(index) * 0.088 - 0.33
+		var side = -1.0 if index % 2 == 0 else 1.0
+		var point = Vector3(cos(y * 14.0) * 0.04 + side * 0.09, y, 0.056)
+		_sphere(growth, "vein", point, Vector3(0.095, 0.033, 0.025)).rotation.z = side * 0.67
+		if index < 5:
+			_sphere(growth, "wet", Vector3(side * index * 0.047, -0.44 - index * 0.11, 0.013), Vector3(0.024, 0.072, 0.014))
+	var drip = _sphere(growth, "wet", Vector3(0.052, -0.28, 0.08), Vector3(0.013, 0.041, 0.014))
+	_wet_surfaces.append({"node": growth, "offset": x + float(_wet_surfaces.size()), "drip": drip})
+
+
+## Selecciona costuras rotas y otros daños según el ala.
+func _distress_wall(strip: Node3D, width: float, wing: int) -> void:
+	if width < 2.7:
+		return
+	# These layers remain inside wall trim so they do not create invisible obstacles.
+	var count = mini(3, ceili(width / 5.8))
+	var span = width / count
+	for index in count:
+		var x = (index + 0.5) * span - width * 0.5 + _detail_random.randf_range(-0.45, 0.45)
+		var point = strip.position + strip.basis.x * x
+		if doors.any(func(door: Dictionary) -> bool: return point.distance_to(door.position) < 1.55):
+			continue
+		var height = _detail_random.randf_range(1.65, 2.25)
+		var breadth = _detail_random.randf_range(0.95, 1.6)
+		var stain = _quad(strip, "spilled_wall", Vector3(x, height - 0.28, 0.093), Vector2(breadth, height), Vector2.ONE)
+		stain.rotation.z = _detail_random.randf_range(-0.18, 0.18)
+		if _ruptures.size() < 6 + wing:
+			_open_seam(strip, Vector3(x, height, 0.112), breadth * 0.58, _detail_random.randf_range(0.83, 1.36))
+		if _hanging.size() < 2 + wing and width >= 4.2 and index % 2 == 0:
+			_hang_bundle(strip, Vector3(x + minf(0.56, span * 0.28), HEIGHT - 0.16, 0.28))
+
+
+## Compone la abertura, los bordes y los hilos tensos.
+func _open_seam(parent: Node3D, at: Vector3, width: float, length: float) -> void:
+	var wound = Node3D.new()
+	wound.position = at
+	wound.rotation.z = _detail_random.randf_range(-0.28, 0.28)
+	parent.add_child(wound)
+	var left = PackedVector3Array()
+	var right = PackedVector3Array()
+	var left_lip = PackedVector3Array()
+	var right_lip = PackedVector3Array()
+	var strips: Array[Array] = []
+	var fibers: Array[Array] = []
+	var cord: Array[Array] = []
+	for index in 15:
+		var t = float(index) / 14.0
+		var y = (t - 0.5) * length
+		var opening = 0.012 + pow(maxf(0.0, sin(PI * t)), 1.18) * width * _detail_random.randf_range(0.24, 0.48)
+		var center = sin(t * TAU * 1.12) * width * 0.115
+		var lip = opening * _detail_random.randf_range(0.26, 0.57)
+		left.append(Vector3(center - opening, y, 0.002))
+		right.append(Vector3(center + opening * 0.71, y, 0.002))
+		left_lip.append(Vector3(center - opening - lip, y, -0.031 + sin(index * 1.63) * 0.032))
+		right_lip.append(Vector3(center + opening * 0.71 + lip, y, -0.020 + cos(index * 2.1) * 0.041))
+		if index in [2, 4, 6, 9, 11]:
+			var a = left_lip[index] - Vector3(0.028, 0, -0.023)
+			var b = right_lip[index] + Vector3(0.025, 0.045 * sin(index + 0.4), 0.021)
+			var middle = (a + b) * 0.5 + Vector3(0, -0.085 if index % 2 == 0 else 0.048, 0.043)
+			cord.append([a, middle, 0.008 + sin(index) * 0.002])
+			cord.append([middle, b, 0.008 + sin(index) * 0.002])
+		if index in [0, 14]:
+			continue
+		for side in [-1.0, 1.0]:
+			var edge = left_lip[index] if side < 0.0 else right_lip[index]
+			var offset = Vector3(side * _detail_random.randf_range(0.012, 0.11), _detail_random.randf_range(-0.19, 0.105), _detail_random.randf_range(0.011, 0.11))
+			fibers.append([edge, edge + offset, _detail_random.randf_range(0.003, 0.010)])
+			if index % 2 == 0:
+				var from = left[index] if side < 0.0 else right[index]
+				var end = from.lerp(-side * Vector3.RIGHT * 0.012, 0.25) + Vector3(0, -0.052, 0.046)
+				strips.append([from, end, 0.015 + opening * 0.05])
+	_strip(wound, "inside_seam", left, right)
+	_strip(wound, "frayed_hem", left_lip, left)
+	_strip(wound, "frayed_hem", right, right_lip)
+	_batch_strands(wound, "fresh_thread", strips)
+	_batch_strands(wound, "frayed_hem", fibers)
+	_batch_strands(wound, "dirty_twine", cord)
+	var drip = _sphere(wound, "wet", Vector3(0.014, -length * 0.48, 0.009), Vector3(0.014, 0.043, 0.016))
+	drip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ruptures.append({"node": wound, "phase": _detail_random.randf_range(0.0, TAU), "rate": _detail_random.randf_range(1.0, 1.8), "drip": drip})
+
+
+## Añade una pieza suspendida que responde al pulso ambiental.
+func _hang_bundle(parent: Node3D, hook: Vector3) -> void:
+	var bundle = Node3D.new()
+	bundle.position = hook
+	parent.add_child(bundle)
+	var length = _detail_random.randf_range(0.54, 0.74)
+	var coil = _sphere(bundle, "frayed_hem", Vector3(0.03, -length * 0.69, 0.08), Vector3(0.143, length * 0.53, 0.132))
+	coil.rotation.z = 0.23
+	var bruise = _sphere(bundle, "inside_seam", Vector3(0.089, -length * 0.75, 0.151), Vector3(0.114, length * 0.39, 0.092))
+	bruise.rotation.z = 0.31
+	var strings: Array[Array] = [[Vector3(-0.11, 0.0, 0.011), Vector3(0.033, -length * 0.19, 0.08), 0.021]]
+	for index in 12:
+		var angle = index * 1.17
+		var y = -length * (0.3 + index * 0.063)
+		var edge = Vector3(cos(angle) * 0.068 + 0.044, y, sin(angle) * 0.05 + 0.192)
+		strings.append([edge, edge + Vector3(0.046 * cos(angle * 1.4), -0.05, _detail_random.randf_range(-0.03, 0.07)), 0.010])
+	_batch_strands(bundle, "dirty_twine", strings)
+	_hanging.append({"node": bundle, "phase": _detail_random.randf_range(0.0, TAU)})
+
+
+## Marca el umbral con hebras y tejido desgarrado.
+func _weep_at_threshold(door: Node3D, width: float, is_exit: bool) -> void:
+	for side in [-1.0, 1.0]:
+		var spread = 0.37 if is_exit else 0.28
+		var drip = _quad(door, "spilled_wall", Vector3(width * 0.52 * side, 0.48, 0.212), Vector2(spread, 0.94), Vector2.ONE)
+		drip.rotation.z = side * 0.07
+	var tear = _quad(door, "spilled_wall", Vector3(-width * 0.17, 0.48, 0.200), Vector2(width * 0.57, 0.86), Vector2.ONE)
+	tear.rotation.z = 0.47
+	var rips: Array[Array] = []
+	for index in range(7):
+		var y = 0.21 + index * 0.09
+		var x = -width * 0.23 + sin(index * 1.2) * 0.025 + index * 0.020
+		var start = Vector3(x, y, 0.19)
+		var bent = start + Vector3(0.032, -0.068, 0.027)
+		rips.append([start, bent, 0.008])
+		rips.append([bent, bent + Vector3(0.048, -0.032, 0.006), 0.005])
+	_batch_strands(door, "fresh_thread", rips)
+
+
+## Genera paños caídos donde cabe la decoración.
+func _sagging_ceiling() -> void:
+	var forward = Vector3(-sin(yaw), 0, -cos(yaw))
+	var at = spawn + forward * 4.3
+	if not walkable(at, 0.76):
+		return
+	var smear = _plane(_body, "spilled_floor", at + Vector3.UP * (HEIGHT - 0.013), Vector2(2.4, 1.23), Vector2.ONE)
+	smear.rotation.x = PI
+	at.y = HEIGHT - 0.038
+	var valance = _face(_body, at, -forward)
+	var upper = PackedVector3Array()
+	var lower = PackedVector3Array()
+	var hems: Array[Array] = []
+	var ribbons: Array[Array] = []
+	for index in 21:
+		var t = float(index) / 20.0
+		var x = t * 1.87 - 0.935
+		var sag = sin(t * PI) * 0.16
+		upper.append(Vector3(x, 0.035, 0.024 + sin(x * 5.4) * 0.037))
+		lower.append(Vector3(x, -0.13 - sag - _detail_random.randf() * 0.13, sin(x * 10.7) * 0.046))
+		if index == 0:
+			continue
+		hems.append([lower[index - 1], lower[index], 0.026])
+		if index % 3 == 0:
+			var end = lower[index] + Vector3(_detail_random.randf_range(-0.11, 0.14), _detail_random.randf_range(-0.26, -0.075), 0.032)
+			ribbons.append([lower[index], end, _detail_random.randf_range(0.006, 0.023)])
+	_strip(valance, "inside_seam", upper, lower)
+	_batch_strands(valance, "frayed_hem", hems)
+	_batch_strands(valance, "fresh_thread", ribbons)
+
+
+## Cose dos bordes de puntos en una superficie de malla.
+func _strip(parent: Node3D, material: String, left: PackedVector3Array, right: PackedVector3Array) -> void:
+	var cloth = SurfaceTool.new()
+	cloth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var divisions = float(left.size() - 1)
+	for index in left.size() - 1:
+		var from = float(index) / divisions
+		var to = float(index + 1) / divisions
+		var points = [left[index], left[index + 1], right[index], right[index], left[index + 1], right[index + 1]]
+		var uv = [Vector2(0, from), Vector2(0, to), Vector2(1, from), Vector2(1, from), Vector2(0, to), Vector2(1, to)]
+		for corner in 6:
+			cloth.set_uv(uv[corner])
+			cloth.add_vertex(points[corner])
+	cloth.generate_normals()
+	cloth.generate_tangents()
+	var surface = _mesh(parent, material, cloth.commit(), Vector3.ZERO)
+	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Dibuja hilos repetidos con una instancia múltiple.
+func _batch_strands(parent: Node3D, material: String, threads: Array[Array]) -> void:
+	if threads.is_empty():
+		return
+	var batch = MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = _strand_mesh
+	batch.instance_count = threads.size()
+	for index in threads.size():
+		var thread = threads[index]
+		var from: Vector3 = thread[0]
+		var to: Vector3 = thread[1]
+		var shift = to - from
+		var axis = Basis(Quaternion(Vector3.RIGHT, shift.normalized()))
+		axis = axis.scaled_local(Vector3(shift.length() + thread[2] * 0.5, thread[2], thread[2] * 0.88))
+		batch.set_instance_transform(index, Transform3D(axis, (to + from) * 0.5))
+	var piece = MultiMeshInstance3D.new()
+	piece.multimesh = batch
+	piece.material_override = _palette[material]
+	piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(piece)
+
+
+## Monta una lámpara decorativa sin iluminar la planta por sí misma.
