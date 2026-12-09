@@ -60,3 +60,68 @@ static func _grain(time: float, rise: float, decay: float) -> float:
 	return smoothstep(0.0, rise, time) * exp(-time / decay)
 
 ## Genera el bucle estéreo de presión y aire con costura suave entre ciclos.
+static func echo_loop() -> AudioStreamWAV:
+	const LENGTH = 8.0
+	var samples = PackedByteArray()
+	var count = roundi(RATE * LENGTH)
+	samples.resize(count * 4)
+	var random = RandomNumberGenerator.new()
+	random.seed = 916481
+	var low = 0.0
+	var medium = 0.0
+	for frame in count:
+		var t = float(frame) / RATE
+		var f = t / LENGTH
+		var edge = smoothstep(0.0, 0.05, f) * (1.0 - smoothstep(0.94, 1.0, f))
+		var noise = random.randf_range(-1.0, 1.0)
+		low = lerpf(low, noise, 0.031)
+		medium = lerpf(medium, noise, 0.16)
+		var pressure = (0.075 * _wave(43, t) + 0.044 * _wave(47, t)) * (0.60 + 0.35 * _wave(0.25, t))
+		var room_air = (low * 0.39 + medium * 0.14) * edge
+		var drag = (medium - low) * pow(maxf(0.0, _wave(0.375, t - 0.7)), 7) * 0.20 * edge
+		var swing = _wave(0.125, t) * 0.25
+		_write(samples, frame * 4, pressure + room_air * (1.0 - swing) + drag)
+		_write(samples, frame * 4 + 2, pressure + room_air * (1.0 + swing) - drag)
+	return _stream(samples, count, true, true)
+
+## Genera un efecto corto a partir de una receta y semilla repetible.
+static func detail(kind: String) -> AudioStreamWAV:
+	var recipe: Array = LAYERS[kind]
+	var count = roundi(RATE * recipe[0])
+	var samples = PackedByteArray()
+	samples.resize(count * 2)
+	var random = RandomNumberGenerator.new()
+	random.seed = kind.hash()
+	var filtered = 0.0
+	for frame in count:
+		var t = float(frame) / RATE
+		var q = t / recipe[0]
+		var noise = random.randf_range(-1.0, 1.0)
+		filtered = lerpf(filtered, noise, 0.16)
+		var amp = smoothstep(0, recipe[3], q) * (1.0 - smoothstep(0.31, 1.0, q))
+		var fabric = (noise - filtered) * (0.19 + 0.17 * _wave(33.0 + 37.0 * q, t))
+		var tension = _wave(recipe[2] * (1.0 - 0.44 * q), t) * filtered * 0.38
+		var thud = _wave(recipe[1] * (1.0 - 0.30 * q), t) * recipe[4]
+		var pulse = 0.63 + 0.30 * _wave(6.3 + q * 7.0, t)
+		_write(samples, frame * 2, amp * pulse * (filtered * 0.55 + thud + fabric + tension))
+	return _stream(samples, count, false, false)
+
+## Evalúa una onda para construir una capa de sonido.
+static func _wave(hz: float, time: float) -> float:
+	return sin(TAU * hz * time)
+
+## Limita y codifica una muestra PCM de dieciséis bits.
+static func _write(samples: PackedByteArray, offset: int, value: float) -> void:
+	samples.encode_s16(offset, roundi(clampf(value, -1.0, 1.0) * 32000.0))
+
+## Empaqueta muestras en un recurso WAV nativo de Godot.
+static func _stream(samples: PackedByteArray, frames: int, stereo: bool, loop: bool) -> AudioStreamWAV:
+	var sound = AudioStreamWAV.new()
+	sound.format = AudioStreamWAV.FORMAT_16_BITS
+	sound.mix_rate = RATE
+	sound.stereo = stereo
+	sound.data = samples
+	if loop:
+		sound.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		sound.loop_end = frames
+	return sound
