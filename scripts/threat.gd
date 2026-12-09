@@ -1097,3 +1097,123 @@ func _reach(arm: Dictionary, side: float, target: Vector3) -> void:
 	arm.elbow.quaternion = Quaternion(Vector3.DOWN, (shoulder.inverse() * lower).normalized())
 
 # Crea los brazos del jugador y sus restos sobre el espacio de la cámara.
+func begin_capture(camera: Camera3D, repair_count: int = 0) -> void:
+	end_capture()
+	_hide_illusion()
+	if is_instance_valid(_windup_ball):
+		_windup_ball.hide()
+	if not is_instance_valid(_body):
+		_build_creature()
+	_reset_pose()
+	_capture_origin = global_position
+	visible = true
+	_capture = _joint(camera, Vector3.ZERO, "Brazos de la captura")
+	var sleeve = _surface("#4e252d")
+	var hand = _surface("#9c7766")
+	var edge = _surface("#6f4044")
+	var stuffing = _surface("#c8947a")
+	var soaked = _surface("#731631", 0.42)
+	var seep = _surface("#411121", 0.26)
+	var raw = _surface("#8a273b", 0.64)
+	raw.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for side in [-1.0, 1.0]:
+		var cuff = _surface("#9c785b")
+		if side > 0.0 and repair_count > 0:
+			var repair_colors = ["#926b51", "#88576b", "#797e5c"]
+			cuff = _surface(repair_colors[(repair_count - 1) % repair_colors.size()])
+		var arm = _joint(_capture, Vector3.ZERO)
+		var fabric = _joint(arm, Vector3.ZERO)
+		_mesh(fabric, _segment, sleeve, Vector3.ZERO, Vector3.ONE)
+		var seams: Array = []
+		for index in range(12):
+			var y = (index - 5.5) * 0.077
+			var x = -0.01 + sin(index * 0.50) * 0.066
+			seams.append([Vector3(x - 0.089, y - 0.018, 0.440), Vector3(x + 0.082, y + 0.027, 0.443)])
+		_strands(fabric, edge, seams, 0.035)
+		_oval(fabric, soaked, Vector3(-0.18 * side, -0.28, 0.38), Vector3(0.18, 0.14, 0.06)).rotation.z = 0.25 * side
+		_oval(fabric, seep, Vector3(0.086, -0.42, 0.42), Vector3(0.23, 0.06, 0.04))
+		var wrist = _joint(arm, Vector3.ZERO)
+		_mesh(wrist, _segment, cuff, Vector3(0, -0.012, 0), Vector3(0.187, 0.079, 0.158)).rotation.z = side * 0.04
+		_oval(wrist, hand, Vector3(0, 0.067, 0.005), Vector3(0.057, 0.083, 0.037))
+		_oval(wrist, edge, Vector3(side * 0.054, 0.079, 0.016), Vector3(0.024, 0.047, 0.023)).rotation.z = -side * 0.58
+		var fingers: Array[Node3D] = []
+		for index in range(4):
+			var x = (index - 1.5) * 0.025
+			var length: float = [0.038, 0.048, 0.044, 0.033][index]
+			var finger = _joint(wrist, Vector3(x, 0.113, 0.012))
+			_oval(finger, hand, Vector3(0, 0.025, 0), Vector3(0.015, length, 0.015))
+			_oval(finger, edge, Vector3(0, 0.055, 0.007), Vector3(0.012, 0.017, 0.010))
+			fingers.append(finger)
+		var stitches: Array = []
+		for index in range(14):
+			var angle = index * TAU / 14.0
+			var offset = Vector3(cos(angle) * 0.088, -0.012, sin(angle) * 0.072)
+			stitches.append([offset - Vector3(0.003, 0.022, 0), offset + Vector3(0.003, 0.019, 0)])
+		_strands(wrist, stuffing, stitches, 0.011)
+		var torn = _joint(arm, Vector3.ZERO)
+		_build_torn_end(torn, side, soaked, seep, stuffing, raw)
+		var stump = _joint(_capture, Vector3.ZERO)
+		_mesh(stump, _segment, sleeve, Vector3(0, -0.13, 0), Vector3(0.24, 0.28, 0.195))
+		_build_torn_end(stump, side, soaked, seep, stuffing, raw)
+		stump.hide()
+		torn.hide()
+		_sleeves.append({"arm": arm, "fabric": fabric, "wrist": wrist, "torn": torn, "stump": stump, "fingers": fingers})
+
+	var lint_colors = [Color("#b95954"), Color("#ab7e62"), Color("#a12543"), Color("#5e142f"), Color("#ca9b78")]
+	_rip = _debris_batch(_fiber, 78, lint_colors, 0.89)
+	var scrap_mesh = QuadMesh.new()
+	scrap_mesh.size = Vector2.ONE
+	_scraps = _debris_batch(scrap_mesh, 30, [Color("#85203b"), Color("#5b152b"), Color("#9c4d4a"), Color("#7c564a")], 0.77)
+	_drops = _debris_batch(_sphere, 36, [Color("#64122c"), Color("#a01f3d"), Color("#43101f")], 0.25)
+	_tethers = _debris_batch(_fiber, 18, lint_colors, 0.46)
+
+func _build_torn_end(parent: Node3D, side: float, dyed: Material, dark: Material, stuffing: Material, raw: Material) -> void:
+	_oval(parent, dyed, Vector3(0, 0.009, 0), Vector3(0.100, 0.034, 0.085))
+	_oval(parent, dark, Vector3(0.003, 0.021, 0.003), Vector3(0.075, 0.022, 0.067))
+	for index in range(10):
+		var angle = index * TAU / 10.0
+		var point = Vector3(0.065 * cos(angle), 0.0, 0.057 * sin(angle))
+		var wad = _oval(parent, stuffing if index % 3 == 1 else dyed, point + Vector3(0, 0.014, 0), Vector3(0.021, 0.034 + index % 3 * 0.012, 0.019))
+		wad.rotation = Vector3(0.31 * sin(angle), 0.0, 0.48 * cos(angle))
+		if index % 2 == 0:
+			var flap = _rag(parent, raw, point, 0.091 + index * 0.007, 0.015, side)
+			flap.rotation = Vector3(sin(angle) * -0.72, angle * 0.3, side * (0.84 + cos(angle) * 0.34))
+	_frays(parent, Vector3(0, 0.014, 0), side, 0.125, dyed)
+	_frays(parent, Vector3(-side * 0.028, 0.018, 0.014), -side, 0.104, stuffing)
+
+# Un lote por tipo de resto evita instanciar un nodo por hebras, retales y gotas.
+func _debris_batch(shape: Mesh, count: int, swatches: Array, roughness: float) -> MultiMeshInstance3D:
+	var batch = MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.use_colors = true
+	batch.mesh = shape
+	batch.instance_count = count
+	for index in range(count):
+		batch.set_instance_color(index, swatches[index % swatches.size()])
+	var surface = StandardMaterial3D.new()
+	surface.vertex_color_use_as_albedo = true
+	surface.roughness = roughness
+	surface.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var node = MultiMeshInstance3D.new()
+	node.multimesh = batch
+	node.material_override = surface
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.custom_aabb = AABB(Vector3(-2.5, -2.5, -2.5), Vector3(5.0, 5.0, 5.0))
+	_capture.add_child(node)
+	node.hide()
+	return node
+
+# La recuperación quita del visor los brazos y todos los lotes temporales.
+func end_capture() -> void:
+	if is_instance_valid(_capture):
+		_capture.hide()
+		_capture.queue_free()
+	_capture = null
+	_rip = null
+	_scraps = null
+	_drops = null
+	_tethers = null
+	_sleeves.clear()
+
+# Evalúa la secuencia por tiempo absoluto para repetir la misma pose al
+# desplazar el cursor en el editor o al usar movimiento reducido.
