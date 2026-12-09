@@ -776,3 +776,190 @@ func _collect_battery(id: String) -> void:
 	_update_hud()
 
 ## Los ecos opcionales se encuentran en el ala actual. Los finales y premios llaman al mismo reproductor.
+func _open_echo(chapter: int, point: Vector3) -> void:
+	if chapter != run.keys.size() or chapter >= MemoryEcho.CORE_COUNT or run.echoes_seen.has(chapter):
+		return
+	_play_echo(chapter, point)
+
+## Escoge un punto cercano y transitable para montar una escena narrativa.
+func _stage_near_player() -> Vector3:
+	for direction in [_facing(), Vector3.RIGHT, Vector3.LEFT, Vector3.FORWARD, Vector3.BACK]:
+		var point = location + direction * 1.48
+		if hotel.walkable(point, 0.27) and hotel.clear_path(location, point):
+			return point
+	return location
+
+## Monta las figuras en el hotel y calcula la cámara, con destino de retorno explícito.
+func _play_echo(chapter: int, point: Vector3, return_to: String = "playing") -> void:
+	echo_return = return_to
+	echo_origin = camera.transform
+	echo_time = 0.0
+	echo_hud_time = 0.0
+	var outward = location - point
+	outward.y = 0.0
+	if outward.length_squared() < 0.06:
+		outward = -_facing()
+	outward = outward.normalized()
+	var viewpoint = point + outward * 1.52
+	echo_view_position = (viewpoint if hotel.walkable(viewpoint, 0.22) and hotel.clear_path(viewpoint, point) else location) + Vector3.UP * EYE
+	memory.open(chapter, point, echo_view_position, prefs.reduced)
+	var direction = memory.focus - echo_view_position
+	echo_view_rotation = Vector3(atan2(direction.y, Vector2(direction.x, direction.z).length()), atan2(-direction.x, -direction.z), 0.0)
+	hotel.set_echo_visible(false)
+	threat.hide()
+	_set_screen("echo")
+	sound.pressure(0.12)
+	sound.play("echo_thread", memory.focus, -12.0)
+	_update_echo(0.0)
+
+## Avanza el montaje sin teclas. Actualiza la cámara constantemente y el texto a menor frecuencia.
+func _update_echo(delta: float) -> void:
+	echo_time += delta
+	memory.update_pose(delta)
+	if memory.beat_finished():
+		if memory.beat == 2:
+			close_echo(true)
+			return
+		sound.play(memory.advance(), memory.focus, 1.5)
+		echo_hud_time = 0.0
+	var settling = smoothstep(0.0, 0.53, echo_time) if not prefs.reduced else 1.0
+	var before = echo_origin.basis.get_euler()
+	camera.position = echo_origin.origin.lerp(echo_view_position, settling)
+	camera.rotation = Vector3(lerp_angle(before.x, echo_view_rotation.x, settling), lerp_angle(before.y, echo_view_rotation.y, settling), 0.0)
+	ui.fade((1.0 - settling) * 0.56)
+	# La pose y la cámara siguen a la tasa de render. El texto cambia mucho menos a menudo.
+	echo_hud_time -= delta
+	if echo_hud_time > 0.0:
+		return
+	echo_hud_time = 0.05
+	var captions = memory.caption() if prefs.captions else ""
+	ui.render_hud("", MemoryEcho.ECHOES[memory.chapter].title, "", "", captions)
+	ui.render_controls({
+		"mode": "echo",
+		"parts": [
+			{"key": "Esc", "action": "Saltar escena", "hold": false},
+		],
+		"progress": memory.timeline_progress(),
+	})
+
+## Salta la proyección y conserva el progreso que habría obtenido al verla completa.
+func advance_echo() -> void:
+	if screen == "echo":
+		close_echo(true)
+
+## Libera la proyección y devuelve el control al pasillo, al registro o a resultados.
+func close_echo(completed: bool) -> void:
+	if screen != "echo":
+		return
+	if completed and memory.chapter < MemoryEcho.CORE_COUNT:
+		run.echoes_seen[memory.chapter] = true
+	memory.close()
+	if echo_return == "won":
+		_show_ending_result(echo_result)
+		return
+	if echo_pending_rebuild:
+		echo_pending_rebuild = false
+		_rebuild_after_key()
+	threat.show()
+	_refresh_interactions()
+	_set_screen("playing")
+	_update_view()
+	ui.fade(0.0)
+	if echo_return == "journal":
+		open_journal()
+		return
+	if completed:
+		_say("Guardaste el recuerdo en el registro.")
+	_find_target()
+	_update_hud()
+
+## Abre el ritual que corresponde a la llave y reinicia sus avisos temporales.
+func open_trial() -> void:
+	active_trial = Rules.get_trial(run)
+	if active_trial == null:
+		return
+	trial_feedback = active_trial.intro
+	last_beat = -1
+	trial_clock = 0.0
+	Rules.reset_trial_timing(active_trial)
+	ui.trial_buttons(active_trial)
+	sound.play("wet", hotel.desk)
+	threat.hear(location, "touch")
+	target.clear()
+
+## Devuelve el control de movimiento y retira la ayuda contextual del ritual.
+func leave_trial() -> void:
+	active_trial = null
+	hold_trial = false
+	trial_feedback = ""
+	if hotel != null:
+		hotel.set_trial_signal({})
+	if ui != null:
+		ui.trial_buttons(null)
+
+## Repite las señales del tapiz sin borrar los nudos ya resueltos.
+func recall_trial() -> void:
+	if screen == "playing" and active_trial != null and active_trial.id == "knots":
+		trial_clock = 0.0
+		last_beat = -1
+		_update_hud()
+
+## Emite sonidos cuando cambia una señal y alimenta la costura mientras se sostiene E.
+func _update_trial(delta: float) -> void:
+	if active_trial == null:
+		return
+	if location.distance_to(hotel.desk) > 2.65:
+		leave_trial()
+		return
+	trial_clock += delta
+	var indication = Rules.trial_signal(active_trial, trial_clock)
+	hotel.set_trial_signal(indication)
+	if indication.token != last_beat:
+		last_beat = indication.token
+		if indication.cue != null:
+			sound.play(indication.cue, hotel.desk)
+	if active_trial.id == "seam" and hold_trial:
+		trial_action("hold", delta)
+
+## Evalúa el comando, actualiza la estación y enlaza la llave con la escena automática.
+func trial_action(action: String, delta: float = 0.0) -> void:
+	if active_trial == null or screen != "playing" or yarn.active:
+		return
+	var event = Rules.attempt_trial(active_trial, action, {"elapsed": trial_clock, "dt": delta, "stress": stress})
+	stress = minf(1.0, stress + event.stress)
+	if event.noise > 0:
+		threat.hear(location, "touch" if event.success else "clatter", clampf(event.noise / (2.4 if event.success else 7.0), 0.2, 1.3))
+	if event.cue != null:
+		sound.play(event.cue, hotel.desk)
+	if not event.message.is_empty():
+		trial_feedback = event.message
+	hotel.update_trial_visual(active_trial.progress / active_trial.total)
+	if event.complete:
+		var chapter = run.keys.size()
+		var key = Rules.take_key(run)
+		if key == null:
+			return
+		leave_trial()
+		_collect_reserve()
+		sound.play("key")
+		_say("%s   Llave %s · Registro actualizado." % [event.message, key], 5.4)
+		if not run.echoes_seen.has(chapter):
+			echo_pending_rebuild = true
+			_play_echo(chapter, _stage_near_player())
+		else:
+			_rebuild_after_key()
+
+## Actualiza la planta tras obtener una llave y da un margen antes de otra captura.
+func _rebuild_after_key() -> void:
+	hotel.build(run)
+	if not hotel.walkable(location, 0.26):
+		location = hotel.desk
+	threat.reset(hotel, location, run.difficulty == "hard", run.keys.size(), captures, false)
+	grace_until = maxf(grace_until, elapsed + 1.5)
+	_refresh_interactions()
+
+## Transfiere la recompensa de campaña a la reserva de la linterna.
+func _collect_reserve() -> void:
+	reserve += Rules.claim_rewards(run)
+
+## Reúne pistas útiles, archivos y las escenas disponibles para volver a ver.
