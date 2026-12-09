@@ -270,3 +270,62 @@ func _archive() -> void:
 	_motion.reading = light
 
 ## Construye una figura encapuchada de tela.
+func _hooded(at: Vector3, color: Color) -> Node3D:
+	var figure = _piece(_active, at)
+	_wool(figure, Vector3(0, 0.26, 0), Vector3(0.14, 0.23, 0.10), color)
+	_wool(figure, Vector3(0.015, 0.50, -0.011), Vector3(0.095, 0.115, 0.083), color)
+	for side in [-1.0, 1.0]:
+		var limb = _wool(figure, Vector3(side * 0.11, 0.24, 0.021), Vector3(0.044, 0.17, 0.042), color)
+		limb.rotation.z = side * 0.27
+	return figure
+
+## Modela una ficha cosida con la firma que comparten los huéspedes.
+func _tag(parent: Node3D, color: Color) -> void:
+	_box(parent, Vector3.ZERO, Vector3(0.185, 0.119, 0.023), color)
+	for point in range(3):
+		var stitch = _box(parent, Vector3(-0.043 + point * 0.041, 0, 0.016), Vector3(0.013, 0.06, 0.008), WAX)
+		stitch.rotation.z = -0.5
+
+## Crea un pivote para mover un objeto o conjunto de mallas.
+func _piece(parent: Node3D, at: Vector3) -> Node3D:
+	var piece = Node3D.new()
+	parent.add_child(piece)
+	piece.position = at
+	return piece
+
+## Monta un volumen rectangular de utilería.
+func _box(parent: Node3D, at: Vector3, size: Vector3, color: Color) -> MeshInstance3D:
+	var mesh = BoxMesh.new()
+	mesh.size = size
+	return _mesh(parent, mesh, _material(color), at)
+
+## Monta una malla curvada para figuras y accesorios.
+func _wool(parent: Node3D, at: Vector3, radius: Vector3, color: Color) -> MeshInstance3D:
+	var sphere = SphereMesh.new()
+	sphere.radius = 1.0
+	sphere.height = 2.0
+	sphere.radial_segments = 16
+	sphere.rings = 8
+	var model = _mesh(parent, sphere, _material(color), at)
+	model.scale = radius
+	return model
+
+## Instancia una malla narrativa con material y posición.
+func _mesh(parent: Node3D, mesh: Mesh, material: Material, at: Vector3) -> MeshInstance3D:
+	var object = MeshInstance3D.new()
+	object.mesh = mesh
+	object.material_override = material
+	parent.add_child(object)
+	object.position = at
+	return object
+
+## Reutiliza materiales textiles por color entre escenas.
+func _material(color: Color) -> StandardMaterial3D:
+	if not _fabric.has(color):
+		var textile = StandardMaterial3D.new()
+		textile.albedo_color = color
+		textile.albedo_texture = WEAVE
+		textile.uv1_scale = Vector3(2.4, 2.4, 1.0)
+		textile.roughness = 0.98
+		_fabric[color] = textile
+	return _fabric[color]
