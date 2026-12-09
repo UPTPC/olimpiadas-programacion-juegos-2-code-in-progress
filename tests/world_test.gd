@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Hotel = preload("res://scripts/hotel.gd")
+const HotelSignals = preload("res://scripts/hotel_signals.gd")
 const DOORS = [
 	{"id": "room-101", "number": "101"},
 	{"id": "room-102", "number": "102"},
@@ -23,11 +24,16 @@ func _expect(condition: bool, context: String) -> void:
 func _check_world() -> void:
 	var hotel = Hotel.new()
 	root.add_child(hotel)
+	var same_units = HotelSignals.door_texture("room-111")
+	_expect(same_units != HotelSignals.door_texture("room-121"), "Las puntadas distinguen puertas con las mismas unidades")
+	_expect(same_units == HotelSignals.door_texture("room-111"), "La placa reutiliza el pictograma compartido")
+	_expect(HotelSignals.door_texture("exit") == HotelSignals.object_texture("exit"), "La placa de salida y su interacción comparten el pictograma")
 	for variant in 6:
 		for lobby in [false, true]:
 			var options = EXIT if lobby else DOORS
 			hotel.build({"variant": variant, "doors": options, "keys": [], "trial": null})
 			var label = "variante %d, vestíbulo %s" % [variant, lobby]
+			_expect(hotel.get_node_or_null("Ala/EstandarteDelAla") != null, "Estandarte de orientación: " + label)
 			_expect(hotel.walkable(hotel.spawn, 0.29), "Aparición: " + label)
 			_expect(hotel.walkable(hotel.desk, 0.29), "Mesa: " + label)
 			_expect(not hotel.path(hotel.spawn, hotel.desk).is_empty(), "Ruta a la mesa: " + label)

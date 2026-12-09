@@ -19,6 +19,7 @@ var ambient: AudioStreamPlayer
 var resonance: AudioStreamPlayer
 var index = 0
 var center_index = 0
+var _room_level = -11.0
 
 ## Carga las muestras y reserva los reproductores para evitar asignaciones durante la exploración.
 func _ready() -> void:
@@ -30,7 +31,9 @@ func _ready() -> void:
 	var loop: AudioStreamWAV = load(FOLDER + "room.wav")
 	if loop != null:
 		loop.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		loop.loop_end = loop.data.size() / 2
+		# La importación puede comprimir el WAV. El bucle se mide en muestras, no en bytes.
+		loop.loop_begin = 0
+		loop.loop_end = roundi(loop.get_length() * loop.mix_rate)
 	ambient.stream = loop
 	ambient.volume_db = -11
 	add_child(ambient)
@@ -53,7 +56,8 @@ func _ready() -> void:
 ## Arranca o detiene las capas de ambiente y adapta su volumen al apagón.
 func room(active: bool, blackout: bool = false) -> void:
 	if active:
-		ambient.volume_db = -8.0 if blackout else -11.0
+		_room_level = -8.0 if blackout else -11.0
+		ambient.volume_db = _room_level
 		if not ambient.playing:
 			ambient.play()
 		if not resonance.playing:
@@ -61,6 +65,12 @@ func room(active: bool, blackout: bool = false) -> void:
 	else:
 		ambient.stop()
 		resonance.stop()
+
+## Retira parte del ambiente antes de un corte y lo devuelve de forma continua.
+func anticipate_blackout(amount: float) -> void:
+	var next = _room_level - 12.0 * clampf(amount, 0.0, 1.0)
+	if absf(ambient.volume_db - next) > 0.25:
+		ambient.volume_db = next
 
 ## Gradúa la capa de tensión solo al superar una diferencia audible.
 func pressure(amount: float) -> void:

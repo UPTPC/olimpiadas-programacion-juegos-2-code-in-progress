@@ -13,6 +13,9 @@ const MENU_FRAME = "res://assets/textures/main_menu.webp"
 const BINANCE_ID = "1216546976"
 const TECH_FLOW_URL = "https://techflowofficial.vercel.app"
 const StudioBrand = preload("res://scripts/studio_brand.gd")
+const TitleTransition = preload("res://scripts/title_transition.gd")
+const RitualVisual = preload("res://scripts/ritual_visual.gd")
+const HotelSignals = preload("res://scripts/hotel_signals.gd")
 const TECH_FLOW_EMBLEM = "res://assets/tech-flow/emblema.png"
 const STUDIO_INK = Color("#8beaf6")
 
@@ -133,11 +136,13 @@ class Reticle extends Control:
 
 	func _draw() -> void:
 		var center = size * 0.5
-		var tint = Color("#fff5ee") if high_contrast else Color("#f3c6ac") if engaged else Color("#d9aaa385")
+		var tint = Color("#fff5ee") if high_contrast else Color("#f3c6ac") if engaged else Color("#d9aaa375")
+		draw_circle(center, 3.2 if engaged else 2.2, Color("#080509b9"), true, -1, true)
 		draw_circle(center, 1.7 if engaged else 1.1, tint, true, -1, true)
 		if engaged:
-			for direction in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-				draw_line(center + direction * 4.5, center + direction * 8.5, tint, 1.1, true)
+			for direction in [Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]:
+				var corner = center + direction * 7.0
+				draw_polyline(PackedVector2Array([corner - Vector2(direction.x * 3.5, 0), corner, corner - Vector2(0, direction.y * 3.5)]), tint, 1.3, true)
 
 
 # Indicadores de linterna, repuestos y llaves dibujados sobre un solo control.
@@ -169,59 +174,56 @@ class Equipment extends Control:
 		reserve = next_reserve
 		enabled = next_enabled
 		touch = touch_input
+		accessibility_name = "Linterna %s al %d%% · %d pilas · %d llaves" % ["encendida" if lit else "apagada", charge, spares, keys.size()]
 		queue_redraw()
 
 	func _draw() -> void:
-		var cloth = Color("#110d14f0")
-		var edge = Color("#81515e") if not high_contrast else Color("#e4cfae")
-		var white = Color("#fff0de")
-		var secondary = Color("#c1aaa9")
-		var fill = Color("#f08b8d") if charge <= 20 else Color("#d1ad78")
-		draw_rect(Rect2(Vector2.ZERO, size), cloth)
+		var edge = Color("#e4cfae") if high_contrast else Color("#78535a")
+		var white = Color("#fff3e3")
+		var secondary = Color("#b99b9d")
+		var fill = Color("#ff9a9b") if charge <= 20 else Color("#e8c397")
+		draw_rect(Rect2(Vector2.ZERO, size), Color("#120d15f3"))
 		draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2.ONE), edge, false)
-		draw_rect(Rect2(Vector2(1, 1), Vector2(3, 44)), fill)
-		draw_string(typeface, Vector2(14, 21), "LINTERNA", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, white)
+		# Una puntada por segmento deja una silueta legible incluso en escala de grises.
+		_icon("lamp", Vector2(10, 8), fill if lit else secondary, 19.0)
+		if not lit:
+			draw_line(Vector2(11, 25), Vector2(28, 8), edge, 1.0, true)
 		var number = "%d%%" % charge
-		var number_width = typeface.get_string_size(number, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
-		draw_string(typeface, Vector2(size.x - 14 - number_width, 23), number, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, fill)
-		var bar_width = (size.x - 28.0 - 45.0) / 10.0
-		for cell in range(10):
-			var at = Vector2(14.0 + cell * (bar_width + 5.0), 33)
-			draw_rect(Rect2(at, Vector2(bar_width, 5)), Color("#422e3a"))
-			var part = clampf(float(charge) / 10.0 - cell, 0.0, 1.0)
-			if part > 0:
-				draw_rect(Rect2(at, Vector2(bar_width * part, 5)), fill if lit else fill.darkened(0.20))
-		var light_name = "Encendida" if lit else "Apagada"
-		draw_string(typeface, Vector2(14, 55), light_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, secondary)
+		var reading_right = size.x - (32.0 if not touch else 10.0)
+		var number_width = typeface.get_string_size(number, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		var bar_width = (reading_right - number_width - 35.0 - 14.0) / 5.0
+		for cell in range(5):
+			var at = Vector2(34.0 + cell * (bar_width + 2.5), 14)
+			var part = clampf(float(charge) * 0.05 - cell, 0.0, 1.0)
+			draw_rect(Rect2(at, Vector2(bar_width, 7)), edge.darkened(0.45), false)
+			if part > 0.0:
+				draw_rect(Rect2(at, Vector2(bar_width * part, 7)), fill if lit or high_contrast else fill.darkened(0.18))
+		draw_string(typeface, Vector2(reading_right - number_width, 22), number, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, white)
 		if not touch:
-			_cap(Vector2(size.x - 33, 42), "F", 19, white)
-		draw_line(Vector2(14, 65), Vector2(size.x - 14, 65), edge.darkened(0.45))
-		draw_rect(Rect2(Vector2(14, 75), Vector2(15, 9)), secondary, false)
-		draw_rect(Rect2(Vector2(29, 77), Vector2(2, 5)), secondary)
-		var batteries = "%d pilas" % spares
+			_cap(Vector2(size.x - 24, 9), "F", 14, white)
+		draw_line(Vector2(9, 33), Vector2(size.x - 9, 33), edge.darkened(0.40))
+		_icon("battery", Vector2(9, 40), secondary, 16.0)
+		var refills = "×%d" % spares
 		if reserve > 0:
-			batteries += "  +%d%%" % reserve
-		draw_string(typeface, Vector2(37, 84), batteries, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
-		if enabled and not touch:
-			_cap(Vector2(size.x - 33, 72), "B", 19, fill)
-		draw_string(typeface, Vector2(14, 103), "LLAVES", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, secondary)
+			refills += "+%d" % reserve
+		draw_string(typeface, Vector2(29, 52), refills, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, white)
+		if enabled and not touch and size.x >= 170.0:
+			_cap(Vector2(75, 40), "B", 14, fill)
 		for index in range(3):
-			var point = Vector2(14 + index * 67, 111)
 			var active = index < keys.size()
-			var key_color = fill if active else secondary.darkened(0.40)
-			draw_rect(Rect2(point, Vector2(62, 21)), Color("#231923"))
-			draw_rect(Rect2(point, Vector2(62, 21)), key_color.darkened(0.47), false)
-			draw_arc(point + Vector2(10, 10), 3.4, 0.0, TAU, 10, key_color, 1.0, true)
-			draw_line(point + Vector2(13, 10), point + Vector2(20, 10), key_color, 1.0, true)
-			draw_line(point + Vector2(18, 10), point + Vector2(18, 13), key_color, 1.0, true)
-			var symbol = str(keys[index]) if active else "—"
-			draw_string(typeface, point + Vector2(26, 14), symbol, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, key_color)
+			var point = Vector2(size.x - 65 + index * 18, 40)
+			_icon("key", point, fill if active else secondary.darkened(0.53), 15.0)
+			if active:
+				draw_line(point + Vector2(3, 17), point + Vector2(12, 17), fill, 1.0, true)
+
+	func _icon(kind: String, point: Vector2, tint: Color, extent: float) -> void:
+		draw_texture_rect(HotelSignals.object_texture(kind), Rect2(point, Vector2.ONE * extent), false, tint)
 
 	# Pinta la tecla junto al indicador correspondiente sin crear un nodo adicional.
 	func _cap(point: Vector2, key: String, width: float, tint: Color) -> void:
-		draw_rect(Rect2(point, Vector2(width, 16)), Color("#33242e"))
-		draw_rect(Rect2(point, Vector2(width, 16)), tint.darkened(0.25), false)
-		draw_string(typeface, point + Vector2(5, 12), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
+		draw_rect(Rect2(point, Vector2(width, 15)), Color("#33242e"))
+		draw_rect(Rect2(point, Vector2(width, 15)), tint.darkened(0.25), false)
+		draw_string(typeface, point + Vector2(3, 11), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
 
 
 # Referencias a las capas y controles persistentes durante la partida.
@@ -235,22 +237,24 @@ var overlay: Control
 var card: VBoxContainer
 var top_board: PanelContainer
 var objective: Label
+var objective_icon: TextureRect
+var pin_board: PanelContainer
+var pin_icon: TextureRect
+var pin_number: Label
+var diagnostics: Label
 var caption: Label
 var status: Label
-var status_row: HFlowContainer
-var status_chips: Array[PanelContainer] = []
-var status_values: Array[Label] = []
+var bottom_copy: Control
 var crosshair: Reticle
 var trial_box: PanelContainer
 var trial_title: Label
-var trial_hint: Label
-var trial_meter: Label
-var trial_progress: ProgressBar
 var trial_feedback: Label
 var trial_actions: HBoxContainer
 var trial_pulse: Label
-var trial_signal: HBoxContainer
 var trial_mark: Label
+var _trial_visual: RitualVisual
+var _trial_keyboard: HBoxContainer
+var _trial_inputs: Array[Button] = []
 var touch_controls: Control
 var capture_box: PanelContainer
 var capture_caption: Label
@@ -265,8 +269,6 @@ var sans: SystemFont
 var _vignette_style: ShaderMaterial
 var _menu_style: ShaderMaterial
 var _first_button: Button
-var _last_status = ""
-var _last_goal = ""
 var _last_trial_id = ""
 var equipment: Equipment
 var action_panel: PanelContainer
@@ -279,7 +281,16 @@ var touch_lamp: Button
 var touch_battery: Button
 var touch_journal: Button
 var touch_pause: Button
+var touch_thread: Button
+var touch_dock: GridContainer
 var shortcut_strip: HBoxContainer
+var thread_shortcut: HBoxContainer
+var thread_count: Label
+var _target_kind = ""
+var _target_id = ""
+var _hud_tactile = false
+var _shown_objective = ""
+var _shown_pin = ""
 var _action_context: Array = []
 var _title_content: VBoxContainer
 var _title_header: Label
@@ -289,6 +300,8 @@ var _controls_open = false
 var _studio_tween: Tween
 var _studio_callback: Callable
 var _studio_playing = false
+var _studio_wave: TitleTransition
+var _studio_wave_tween: Tween
 var _tangle_panel: PanelContainer
 var _tangle_flow: HBoxContainer
 var _tangle_touch: HBoxContainer
@@ -329,10 +342,13 @@ func setup(controller: Node) -> void:
 	_build_touch()
 	canvas.resized.connect(_layout_title)
 	canvas.resized.connect(_layout_tangle)
+	canvas.resized.connect(_layout_hud)
+	_layout_hud()
 
 
 # Presenta una sola vez el sello del estudio. La animación y el salto comparten la misma salida.
 func play_studio_intro(callback: Callable) -> void:
+	_remove_studio_wave()
 	_clear_overlay()
 	_controls_open = false
 	overlay.show()
@@ -365,18 +381,63 @@ func play_studio_intro(callback: Callable) -> void:
 	else:
 		_studio_tween.tween_method(brand.set_reveal, 0.0, 1.0, 2.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
 		_studio_tween.tween_interval(0.48)
-	_studio_tween.chain().tween_property(stage, "modulate:a", 0.0, 0.25)
-	_studio_tween.chain().tween_callback(func(): finish_studio_intro())
+	_studio_tween.tween_callback(_start_studio_wave)
 
 
-# Borra la intro antes de devolver el control al juego, incluso si se omite durante la animación.
-func finish_studio_intro() -> bool:
+# Mantiene la ola fuera del árbol del menú para que reconstruirlo no corte la animación.
+func _start_studio_wave() -> void:
 	if not _studio_playing:
-		return false
+		return
+	_studio_tween = null
+	_studio_wave = TitleTransition.new()
+	canvas.add_child(_studio_wave)
+	_studio_wave.configure(reduced_motion)
+	_studio_wave_tween = create_tween()
+	var cover_time = 0.14 if reduced_motion else 0.74
+	var reveal_time = 0.16 if reduced_motion else 0.72
+	_studio_wave_tween.tween_method(_studio_wave.set_cover, 0.0, 1.0, cover_time).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_studio_wave_tween.tween_callback(_swap_studio_screen)
+	if not reduced_motion:
+		_studio_wave_tween.tween_interval(0.07)
+	_studio_wave_tween.tween_method(_studio_wave.set_reveal, 0.0, 1.0, reveal_time).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_studio_wave_tween.tween_callback(_finish_studio_wave)
+
+
+# Cambia de pantalla en el fotograma de cobertura completa y consume el callback una sola vez.
+func _swap_studio_screen() -> void:
 	var callback = _studio_callback
 	_clear_overlay()
 	if callback.is_valid():
 		callback.call()
+	if is_instance_valid(_studio_wave):
+		_studio_wave.focus_mode = Control.FOCUS_ALL
+		_studio_wave.grab_focus.call_deferred()
+
+
+# Elimina la capa temporal tras descubrir el menú y devuelve el foco a la primera opción.
+func _finish_studio_wave() -> void:
+	_studio_wave_tween = null
+	_remove_studio_wave()
+	if is_instance_valid(_first_button) and _first_button.is_visible_in_tree():
+		_first_button.grab_focus()
+
+
+func _remove_studio_wave() -> void:
+	if _studio_wave_tween != null and _studio_wave_tween.is_valid():
+		_studio_wave_tween.kill()
+	_studio_wave_tween = null
+	if is_instance_valid(_studio_wave):
+		_studio_wave.hide()
+		_studio_wave.queue_free()
+	_studio_wave = null
+
+
+# Omitir la presentación cambia de pantalla de inmediato y cancela cualquier ola pendiente.
+func finish_studio_intro() -> bool:
+	if not _studio_playing:
+		return false
+	_remove_studio_wave()
+	_swap_studio_screen()
 	return true
 
 
@@ -479,6 +540,20 @@ func _label(parent: Node, value: String = "", size: int = 16, color: Color = INK
 	return label
 
 
+# Usa la misma silueta que las placas del hotel y limita su área dentro de la fila.
+func _symbol(parent: Node, texture: Texture2D, tint: Color, extent: float) -> TextureRect:
+	var icon = TextureRect.new()
+	icon.texture = texture
+	icon.self_modulate = tint
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.custom_minimum_size = Vector2.ONE * extent
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	parent.add_child(icon)
+	return icon
+
+
 # Conecta la acción del botón y deja que el motor gestione el foco.
 func _button(parent: Node, title: String, action: Callable, primary: bool = false) -> Button:
 	var button = Button.new()
@@ -553,37 +628,32 @@ func _rule(parent: Node, color: Color = EDGE) -> void:
 	parent.add_child(line)
 
 
-# Crea rango, equipo, indicaciones, subtítulos y retícula. Los datos se actualizan después.
+# Mantiene el objetivo y el equipo en las esquinas para dejar libre el centro.
 func _build_hud() -> void:
-	top_board = _frame(hud, Color("#130b13ed"), Color("#71404a"), Vector2(9, 8))
-	top_board.offset_left = 22
-	top_board.offset_top = 19
-	top_board.offset_right = 390
-	var top_rows = _stack(top_board, 6)
-	status_row = HFlowContainer.new()
-	status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	status_row.add_theme_constant_override("h_separation", 5)
-	status_row.add_theme_constant_override("v_separation", 5)
-	top_rows.add_child(status_row)
-	for index in range(8):
-		var chip = _frame(status_row, Color("#251620"), Color("#54313c"), Vector2(9, 4))
-		var value = _label(chip, "", 13, THREAD, mono)
-		value.autowrap_mode = TextServer.AUTOWRAP_OFF
-		status_chips.append(chip)
-		status_values.append(value)
-		chip.hide()
-	objective = _label(top_rows, "", 16, INK)
-	objective.add_theme_constant_override("line_spacing", 3)
+	top_board = _frame(hud, Color("#140d16eb"), Color("#714b55"), Vector2(8, 7))
+	var top_line = _row(top_board, 6)
+	objective_icon = _symbol(top_line, HotelSignals.object_texture("note"), HotelSignals.object_color("note"), 20.0)
+	objective = _label(top_line, "", 14, INK)
+	objective.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	objective.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	objective.autowrap_mode = TextServer.AUTOWRAP_OFF
+	objective.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	top_board.hide()
+	pin_board = _frame(hud, Color("#181019ed"), Color("#785764"), Vector2(7, 4))
+	var pin_line = _row(pin_board, 5)
+	pin_icon = _symbol(pin_line, HotelSignals.object_texture("door"), THREAD, 17.0)
+	pin_number = _label(pin_line, "", 13, INK, mono)
+	pin_number.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	pin_number.autowrap_mode = TextServer.AUTOWRAP_OFF
+	pin_board.hide()
+	diagnostics = _label(hud, "", 12, INK, mono)
+	diagnostics.hide()
 
 	equipment = Equipment.new()
 	equipment.typeface = mono
 	equipment.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(equipment)
 	equipment.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	equipment.offset_left = -252
-	equipment.offset_right = -20
-	equipment.offset_top = 19
-	equipment.offset_bottom = 162
 	equipment.hide()
 
 	action_anchor = CenterContainer.new()
@@ -605,28 +675,31 @@ func _build_hud() -> void:
 
 	var shortcut_area = _surface(hud)
 	shortcut_area.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	shortcut_area.offset_left = -222
-	shortcut_area.offset_right = -22
-	shortcut_area.offset_top = -54
-	shortcut_area.offset_bottom = -16
+	shortcut_area.offset_left = -175
+	shortcut_area.offset_right = -17
+	shortcut_area.offset_top = -44
+	shortcut_area.offset_bottom = -13
 	shortcut_strip = _row(shortcut_area, 12)
 	_full(shortcut_strip)
 	shortcut_strip.alignment = BoxContainer.ALIGNMENT_END
-	_binding(shortcut_strip, "J", "Registro")
-	_binding(shortcut_strip, "Esc", "Pausa")
+	thread_shortcut = _row(shortcut_strip, 4)
+	_symbol(thread_shortcut, HotelSignals.object_texture("thread"), HotelSignals.object_color("thread"), 17.0)
+	_keycap(thread_shortcut, "T")
+	thread_count = _label(thread_shortcut, "", 13, INK, mono)
+	thread_count.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	thread_count.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var album = _row(shortcut_strip, 5)
+	_symbol(album, HotelSignals.object_texture("journal"), THREAD, 17.0)
+	_keycap(album, "J")
 	shortcut_strip.hide()
 
-	var foot = _surface(hud)
-	foot.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	foot.offset_left = -420
-	foot.offset_right = 420
-	foot.offset_top = -145
-	foot.offset_bottom = -22
-	var lines = _stack(foot, 4)
+	bottom_copy = _surface(hud)
+	bottom_copy.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	var lines = _stack(bottom_copy, 3)
 	_full(lines)
 	lines.alignment = BoxContainer.ALIGNMENT_END
-	status = _label(lines, "", 17, INK)
-	caption = _label(lines, "", 15, BLOOD, mono)
+	status = _label(lines, "", 16, INK)
+	caption = _label(lines, "", 14, BLOOD, mono)
 	for label in [caption, status]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.add_theme_constant_override("outline_size", 4)
@@ -643,14 +716,42 @@ func _build_hud() -> void:
 	_build_trial()
 
 
+func _layout_hud() -> void:
+	var width = canvas.size.x
+	var compact = width < 540.0
+	var margin = 10.0 if compact else 18.0
+	top_board.offset_left = margin
+	top_board.offset_top = margin
+	var goal_width = minf(322.0, width - margin * 2.0) if screen == "echo" else maxf(103.0, minf(width - 179.0, 155.0))
+	top_board.offset_right = margin + goal_width
+	pin_board.position = Vector2(margin, margin + 41.0)
+	diagnostics.position = Vector2(margin + 2.0, margin + 75.0)
+	equipment.offset_left = -margin - (150.0 if compact else 186.0)
+	equipment.offset_right = -margin
+	equipment.offset_top = margin
+	equipment.offset_bottom = margin + 62.0
+	equipment.queue_redraw()
+	var half = minf(335.0, width * 0.5 - 12.0)
+	var tactile = game.touch_enabled() and screen == "playing"
+	_hud_tactile = tactile
+	bottom_copy.offset_left = -half
+	bottom_copy.offset_right = half
+	bottom_copy.offset_top = -235.0 if tactile else -116.0
+	bottom_copy.offset_bottom = -133.0 if tactile else -35.0 if compact and screen == "playing" else -20.0
+	var capture_half = minf(width * 0.5 - 12.0, 300.0)
+	capture_box.offset_left = -capture_half
+	capture_box.offset_right = capture_half
+	capture_caption.add_theme_font_size_override("font_size", 15 if compact else 20)
+
+
 # Recoloca las ayudas al pie durante un ritual o recuerdo para despejar el objeto de interés.
 func _position_actions(mode: String) -> void:
 	var contextual_bottom = mode in ["knots", "roller", "seam", "echo"]
 	action_anchor.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM if contextual_bottom else Control.PRESET_CENTER)
-	action_anchor.offset_left = -270
-	action_anchor.offset_right = 270
-	action_anchor.offset_top = -166 if mode == "echo" else -128 if contextual_bottom else 30
-	action_anchor.offset_bottom = -114 if mode == "echo" else -78 if contextual_bottom else 80
+	action_anchor.offset_left = -126
+	action_anchor.offset_right = 126
+	action_anchor.offset_top = -126 if mode == "echo" else -128 if contextual_bottom else 17
+	action_anchor.offset_bottom = -84 if mode == "echo" else -78 if contextual_bottom else 63
 
 
 # Muestra la secuencia de estambre con casillas fijas. El teclado y los botones táctiles comparten entrada.
@@ -658,16 +759,17 @@ func _build_tangle() -> void:
 	var center = CenterContainer.new()
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	center.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	center.offset_left = -278
 	center.offset_right = 278
-	center.offset_top = -266
-	center.offset_bottom = -102
+	center.offset_top = -75
+	center.offset_bottom = 75
 	_tangle_panel = _frame(center, Color("#120f18f2"), Color("#995c73"), Vector2(14, 12))
 	_layout_tangle()
 	var body = _stack(_tangle_panel, 8)
 	var heading = _row(body, 10)
-	var label = _label(heading, "Estambre enredado", 24, INK, serif)
+	_symbol(heading, HotelSignals.object_texture("thread"), BLOOD, 20.0)
+	var label = _label(heading, "Desenreda", 23, INK, serif)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_tangle_clock = _label(heading, "", 16, THREAD, mono)
@@ -675,7 +777,6 @@ func _build_tangle() -> void:
 	_tangle_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_tangle_clock.custom_minimum_size.x = 62.0
 	_tangle_clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_label(body, "Sigue los nudos en orden para liberar tus manos.", 15, MUTED)
 	_tangle_flow = _row(body, 6)
 	_tangle_flow.alignment = BoxContainer.ALIGNMENT_CENTER
 	_tangle_meter = ProgressBar.new()
@@ -751,89 +852,122 @@ func _binding(parent: Node, key: String, label: String, emphasized: bool = false
 	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 
-# Prepara la tarjeta común de ritual con progreso, señal visual y respuesta a la acción.
+# La tarjeta conserva el estado visible y el dibujo usa las señales del ritual.
 func _build_trial() -> void:
-	trial_box = _frame(hud, Color("#1a1019f9"), Color("#8a4957"), Vector2(17, 13))
+	trial_box = _frame(hud, Color("#180f18f7"), Color("#a36c76"), Vector2(12, 9))
+	trial_box.name = "Ritual"
 	trial_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	trial_box.offset_left = -295
-	trial_box.offset_right = 295
-	trial_box.offset_top = -246
-	trial_box.offset_bottom = -154
 	trial_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	var contents = _stack(trial_box, 7)
-	var heading = _row(contents, 10)
-	trial_title = _label(heading, "", 25, INK, serif)
+	var contents = _stack(trial_box, 5)
+	var heading = _row(contents, 6)
+	trial_title = _label(heading, "", 22, INK, serif)
 	trial_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	trial_meter = _label(heading, "", 15, THREAD, mono)
-	trial_meter.autowrap_mode = TextServer.AUTOWRAP_OFF
-	trial_meter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	trial_hint = _label(contents, "", 16, MUTED)
-	trial_progress = ProgressBar.new()
-	trial_progress.show_percentage = false
-	trial_progress.max_value = 1.0
-	trial_progress.step = 0.001
-	trial_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	trial_progress.custom_minimum_size.y = 8
-	contents.add_child(trial_progress)
-	trial_signal = _row(contents, 10)
-	trial_mark = _label(trial_signal, "", 23, THREAD, mono)
-	trial_mark.custom_minimum_size.x = 34
+	trial_title.autowrap_mode = TextServer.AUTOWRAP_OFF
+	trial_feedback = _label(heading, "", 13, MUTED)
+	trial_feedback.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	trial_feedback.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var signal_row = _row(contents, 6)
+	signal_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	trial_mark = _label(signal_row, "", 16, THREAD, mono)
+	trial_mark.custom_minimum_size.x = 20
 	trial_mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	trial_mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	trial_pulse = _label(trial_signal, "", 15, THREAD, mono)
-	trial_pulse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trial_pulse = _label(signal_row, "", 15, THREAD, sans)
+	trial_pulse.autowrap_mode = TextServer.AUTOWRAP_OFF
 	trial_pulse.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	trial_feedback = _label(contents, "", 16, INK)
-	trial_actions = _row(contents, 6)
+	_trial_visual = RitualVisual.new()
+	_trial_visual.typeface = mono
+	_trial_visual.custom_minimum_size.y = 66.0
+	_trial_visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	contents.add_child(_trial_visual)
+	_trial_keyboard = _row(contents, 12)
+	_trial_keyboard.alignment = BoxContainer.ALIGNMENT_CENTER
+	trial_actions = _row(contents, 4)
+	canvas.resized.connect(_layout_trial)
+	trial_box.minimum_size_changed.connect(_layout_trial)
+	_layout_trial()
 	trial_box.hide()
+
+
+## Acerca la tarjeta al pie en ventanas compactas y deja libre el centro del escenario.
+func _layout_trial() -> void:
+	var half_width = minf(195.0, maxf(80.0, canvas.size.x * 0.5 - 9.0))
+	var footer = 60.0 if canvas.size.y >= 510.0 else 24.0
+	trial_box.offset_left = -half_width
+	trial_box.offset_right = half_width
+	trial_box.offset_bottom = -footer
+	trial_box.offset_top = -footer - trial_box.get_combined_minimum_size().y
 
 
 # Enlaza movimiento y acciones táctiles con las funciones que ya usa la partida.
 func _build_touch() -> void:
 	touch_controls = _surface(canvas)
-	touch_controls.modulate.a = 0.85
+	touch_controls.modulate.a = 0.92
 	touch_pad = GridContainer.new()
 	touch_pad.columns = 3
 	touch_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	touch_controls.add_child(touch_pad)
 	touch_pad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
-	touch_pad.offset_left = 20
-	touch_pad.offset_top = -131
+	touch_pad.offset_left = 10
+	touch_pad.offset_top = -106
 	for direction in [Vector2.ZERO, Vector2.UP, Vector2.ZERO, Vector2.LEFT, Vector2.DOWN, Vector2.RIGHT]:
 		if direction == Vector2.ZERO:
 			touch_pad.add_child(Control.new())
 			continue
 		var mark = {Vector2.UP:"▲", Vector2.LEFT:"◀", Vector2.DOWN:"▼", Vector2.RIGHT:"▶"}[direction]
 		var button = _button(touch_pad, mark, func(): pass)
-		button.custom_minimum_size = Vector2(48, 48)
+		button.custom_minimum_size = Vector2(44, 44)
 		button.focus_mode = Control.FOCUS_NONE
 		button.button_down.connect(func(): game.touch_move(direction, true))
 		button.button_up.connect(func(): game.touch_move(direction, false))
 	var actions = _stack(touch_controls, 5)
 	actions.alignment = BoxContainer.ALIGNMENT_END
 	actions.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-	actions.offset_left = -154
-	actions.offset_right = -17
-	actions.offset_top = -259
-	actions.offset_bottom = -16
+	actions.offset_left = -150
+	actions.offset_right = -10
+	actions.offset_top = -153
+	actions.offset_bottom = -10
 	touch_main_action = _button(actions, "Interactuar", func(): pass, true)
+	touch_main_action.add_theme_font_size_override("font_size", 14)
+	touch_main_action.add_theme_constant_override("icon_max_width", 17)
+	touch_main_action.expand_icon = true
 	touch_main_action.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	touch_main_action.button_down.connect(func(): game.touch_use(true))
 	touch_main_action.button_up.connect(func(): game.touch_use(false))
-	touch_lamp = _button(actions, "Linterna", game.toggle_lamp)
-	touch_battery = _button(actions, "Poner pila", func(): game.use_battery())
-	touch_journal = _button(actions, "Registro", game.open_journal)
-	touch_pause = _button(actions, "Pausa", game.toggle_pause)
-	for button in [touch_main_action, touch_lamp, touch_battery, touch_journal, touch_pause]:
-		button.focus_mode = Control.FOCUS_NONE
+	touch_main_action.focus_mode = Control.FOCUS_NONE
+	touch_dock = GridContainer.new()
+	touch_dock.columns = 3
+	touch_dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	actions.add_child(touch_dock)
+	touch_lamp = _touch_tool("lamp", "Linterna", game.toggle_lamp)
+	touch_battery = _touch_tool("battery", "Poner pila", game.use_battery)
+	touch_thread = _touch_tool("thread", "Marcar con hilo", _toggle_touch_thread)
+	touch_journal = _touch_tool("journal", "Registro", game.open_journal)
+	touch_pause = _touch_tool("pause", "Pausa", game.toggle_pause)
+
+
+func _touch_tool(kind: String, title: String, action: Callable) -> Button:
+	var button = _button(touch_dock, "", action)
+	button.icon = HotelSignals.object_texture(kind)
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", 20)
+	button.tooltip_text = title
+	button.accessibility_name = title
+	button.custom_minimum_size = Vector2(44, 44)
+	button.focus_mode = Control.FOCUS_NONE
+	return button
+
+
+func _toggle_touch_thread() -> void:
+	if game.has_method("toggle_trail_knot"):
+		game.toggle_trail_knot()
 
 
 # Monta el subtítulo y el salto de escena sin poner un modal sobre la criatura.
 func _build_capture() -> void:
 	capture_box = _frame(canvas, Color("#140b12ca"), Color("#934e59"), Vector2(12, 8))
 	capture_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
-	capture_box.offset_left = -408
-	capture_box.offset_right = 408
 	capture_box.offset_top = -91
 	capture_box.offset_bottom = -23
 	var content = _row(capture_box, 13)
@@ -841,7 +975,8 @@ func _build_capture() -> void:
 	capture_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	capture_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	capture_caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	capture_skip = _button(content, "Saltar escena · Esc", game.finish_capture)
+	capture_skip = _button(content, "Saltar", game.finish_capture)
+	capture_skip.tooltip_text = "Saltar escena · Esc"
 	capture_skip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	capture_box.hide()
 
@@ -873,7 +1008,6 @@ func sync(screen_name: String, world_lit: bool, panic: float) -> void:
 	touch_controls.visible = in_world and game.touch_enabled()
 	overlay.visible = not in_world and screen != "capture"
 	vignette.visible = (in_world or screen == "capture") and not shade.visible
-	top_board.visible = in_world
 	crosshair.visible = screen == "playing"
 	if screen != "playing":
 		_tangle_panel.hide()
@@ -885,8 +1019,11 @@ func sync(screen_name: String, world_lit: bool, panic: float) -> void:
 		caption.add_theme_font_size_override("font_size", 22 if echo else 15)
 		caption.add_theme_color_override("font_color", Color.WHITE if contrast or echo else BLOOD)
 		objective.add_theme_font_override("font", serif if echo else sans)
-		objective.add_theme_font_size_override("font_size", 23 if echo else 16)
-		_last_goal = ""
+		objective.add_theme_font_size_override("font_size", 19 if echo else 14)
+		top_board.hide()
+		pin_board.hide()
+		diagnostics.hide()
+		_layout_hud()
 
 
 # Controla el fundido al negro sin recrear su nodo.
@@ -898,51 +1035,85 @@ func fade(opacity: float) -> void:
 # Refuerza los contornos y los textos que se muestran sobre el escenario.
 func set_high_contrast(enabled: bool) -> void:
 	contrast = enabled
-	for label in [objective, caption, status, trial_hint, trial_feedback]:
-		var base = BLOOD if label == caption and screen != "echo" else MUTED if label == trial_hint else INK
+	for label in [objective, caption, status, trial_feedback]:
+		var base = BLOOD if label == caption and screen != "echo" else INK
 		label.add_theme_color_override("font_color", Color.WHITE if enabled else base)
 		label.add_theme_constant_override("outline_size", 6 if enabled else 4 if label in [caption, status] else 0)
 		label.add_theme_color_override("font_outline_color", Color.BLACK)
-	for value in status_values:
-		value.add_theme_color_override("font_color", Color.WHITE if enabled else THREAD)
-	top_board.modulate = Color.WHITE
+	top_board.add_theme_stylebox_override("panel", _style(Color("#140d16eb"), INK if enabled else Color("#714b55"), Vector2(8, 7)))
 	equipment.high_contrast = enabled
 	equipment.queue_redraw()
 	_action_context.clear()
+	_shown_objective = ""
+	_shown_pin = ""
 	_tangle_step = -1
 	crosshair.high_contrast = enabled
 	crosshair.queue_redraw()
 
 
-# Muestra objetivos y subtítulos. El cálculo del ancho solo se repite si cambian sus textos.
-func render_hud(top: String, goal: String, _target: String, message: String, hint: String) -> void:
-	if _last_status != top or _last_goal != goal:
-		_last_status = top
-		_last_goal = goal
-		var pieces = top.split("   /   ", false)
-		var width = 18.0
-		for index in status_chips.size():
-			var chip = status_chips[index]
-			chip.visible = index < pieces.size() and (index == 0 or not pieces[index].begins_with("LUZ") and not pieces[index].begins_with("LLAVES") and not pieces[index].begins_with("RESERVA"))
-			if chip.visible:
-				var piece = pieces[index]
-				status_values[index].text = piece
-				var urgent = piece.begins_with("PÁNICO") or piece == "APAGÓN"
-				status_values[index].add_theme_color_override("font_color", Color.WHITE if contrast else BLOOD if urgent else THREAD)
-				width += mono.get_string_size(piece, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13).x + 23.0
-		var typeface = serif if screen == "echo" else sans
-		var goal_size = 23 if screen == "echo" else 16
-		var objective_width = typeface.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1.0, goal_size).x + 20.0
-		var compact = ceili(maxf(width, objective_width) / 32.0) * 32.0
-		status_row.visible = not top.is_empty()
-		var right_gutter = 264.0 if canvas.size.x >= 600 else 44.0
-		top_board.offset_right = top_board.offset_left + clampf(compact, 244.0, maxf(244.0, canvas.size.x - right_gutter))
-	objective.text = goal
-	objective.visible = not goal.is_empty()
+# Mantiene los subtítulos y avisos transitorios independientemente de las señales gráficas.
+func render_hud(_top: String, goal: String, _target: String, message: String, hint: String) -> void:
+	if screen == "echo":
+		_show_objective("echo", goal)
 	status.text = message
 	status.visible = not message.is_empty()
 	caption.text = hint
 	caption.visible = not hint.is_empty()
+
+
+# Traduce la fase del recorrido a una señal breve. Los valores de progreso viven en Equipo.
+func render_visual_hud(context: Dictionary) -> void:
+	_target_kind = context.get("target_kind", "")
+	_target_id = str(context.get("target_id", ""))
+	var cues: bool = context.get("hints", true)
+	var blackout: bool = context.get("blackout", false)
+	var kind = "note"
+	var prompt = "Busca la nota"
+	match context.get("phase", ""):
+		"key":
+			kind = "key"
+			prompt = "Busca la llave"
+		"exit":
+			kind = "exit"
+			prompt = "Busca la salida"
+		_:
+			if context.get("has_clue", false):
+				kind = "door"
+				prompt = "Elige la puerta"
+	if blackout:
+		kind = "blackout"
+		prompt = "Apagón"
+	_show_objective(kind, prompt if cues or blackout else "")
+	var pinned: String = context.get("pinned_door", "")
+	pin_board.visible = not pinned.is_empty()
+	if pin_board.visible and _shown_pin != pinned:
+		_shown_pin = pinned
+		pin_icon.texture = HotelSignals.door_texture(pinned)
+		pin_icon.self_modulate = Color.WHITE if contrast else HotelSignals.door_color(pinned)
+		pin_number.text = pinned.trim_prefix("room-")
+		pin_board.accessibility_name = "Puerta marcada: " + pin_number.text
+	diagnostics.text = context.get("diagnostics", "")
+	diagnostics.visible = not diagnostics.text.is_empty()
+	thread_count.text = "%d/3" % clampi(int(context.get("thread_count", 0)), 0, 3)
+	thread_shortcut.visible = context.get("thread_enabled", false)
+	if is_instance_valid(touch_thread):
+		var thread_action: String = context.get("thread_action", "Marcar")
+		touch_thread.visible = thread_shortcut.visible
+		touch_thread.tooltip_text = thread_action + " · " + thread_count.text
+		touch_thread.accessibility_name = touch_thread.tooltip_text
+
+
+func _show_objective(kind: String, prompt: String) -> void:
+	top_board.visible = not prompt.is_empty()
+	if not top_board.visible or (_shown_objective == kind and objective.text == prompt):
+		return
+	_shown_objective = kind
+	objective.text = prompt
+	objective_icon.texture = HotelSignals.object_texture(kind)
+	objective_icon.self_modulate = Color.WHITE if contrast else HotelSignals.object_color(kind)
+	objective.add_theme_color_override("font_color", Color.WHITE if contrast else BLOOD if kind == "blackout" else INK)
+
+
 # Representa las acciones permitidas y oculta los botones que no corresponden al modo actual.
 func render_controls(context: Dictionary) -> void:
 	var touch: bool = context.get("touch", game.touch_enabled())
@@ -950,6 +1121,8 @@ func render_controls(context: Dictionary) -> void:
 	var echo = mode == "echo" or screen == "echo"
 	var ritual = mode in ["knots", "roller", "seam"]
 	var tangled = mode == "entangled"
+	if _hud_tactile != (touch and not echo):
+		_layout_hud()
 	if tangled:
 		_render_tangle(context, touch)
 	else:
@@ -965,8 +1138,9 @@ func render_controls(context: Dictionary) -> void:
 		var secondary: String = context.get("secondary_action", "")
 		if not secondary.is_empty():
 			items.append({"key": context.get("secondary_key", ""), "action": secondary})
-	if _action_context.size() != 3 or mode != _action_context[0] or touch != _action_context[1] or items != _action_context[2]:
-		_action_context = [mode, touch, items.duplicate(true)]
+	var mark = [_target_kind, _target_id] if not ritual and not echo else []
+	if _action_context.size() != 4 or mode != _action_context[0] or touch != _action_context[1] or items != _action_context[2] or mark != _action_context[3]:
+		_action_context = [mode, touch, items.duplicate(true), mark]
 		_position_actions(mode)
 		for child in action_flow.get_children():
 			action_flow.remove_child(child)
@@ -977,6 +1151,8 @@ func render_controls(context: Dictionary) -> void:
 				var verb: String = item.get("action", "")
 				var hold: bool = item.get("hold", false)
 				var badge: String = item.get("key", "")
+				if index == 0 and not mark.is_empty() and not _target_kind.is_empty():
+					_symbol(action_flow, _interaction_texture(), _interaction_color(), 19.0)
 				_binding(action_flow, "Mantén " + badge if hold else badge, verb, index == 0)
 		var next_engaged = not items.is_empty() and not ritual and not echo
 		if crosshair.engaged != next_engaged:
@@ -987,80 +1163,115 @@ func render_controls(context: Dictionary) -> void:
 	if action_meter.visible:
 		action_meter.value = clampf(progress, 0.0, 1.0)
 	action_anchor.visible = not touch and not tangled and not items.is_empty()
-	shortcut_strip.visible = not touch and not echo and not ritual and not tangled and canvas.size.x >= 830.0
-	touch_pad.visible = not echo
+	shortcut_strip.visible = not touch and not echo and not ritual and not tangled
+	touch_pad.visible = not echo and not ritual and not tangled
+	touch_dock.visible = touch_pad.visible
 	touch_main_action.visible = not ritual and not tangled and not items.is_empty()
 	var touch_action = str(items[0].get("action", "")) if not items.is_empty() else ""
-	touch_main_action.text = touch_action if not touch_action.is_empty() and touch_action.length() <= 22 else "Continuar" if echo else "Interactuar"
-	touch_lamp.visible = not echo
-	touch_journal.visible = not echo
-	touch_pause.visible = not echo
-	touch_battery.visible = not echo and context.get("spares", 0) > 0
+	touch_main_action.text = "Saltar" if echo else touch_action if not touch_action.is_empty() and touch_action.length() <= 20 else "Interactuar"
+	touch_main_action.icon = null if echo or _target_kind.is_empty() else _interaction_texture()
 	touch_battery.disabled = not context.get("recharge_available", false)
 	trial_box.visible = ritual and trial_box.visible
 	trial_actions.visible = touch and ritual
 
 
-# La lógica del ritual entrega la señal del momento. La interfaz solo la representa.
+# Las puertas numeradas repiten el glifo cosido que se ve en el escenario.
+func _interaction_texture() -> Texture2D:
+	if _target_kind == "door" and not _target_id.is_empty():
+		return HotelSignals.door_texture(_target_id)
+	return HotelSignals.object_texture(_target_kind)
+
+
+func _interaction_color() -> Color:
+	if contrast:
+		return Color.WHITE
+	if _target_kind == "door" and not _target_id.is_empty():
+		return HotelSignals.door_color(_target_id)
+	return HotelSignals.object_color(_target_kind)
+
+
+# Cada fase combina una palabra, una forma y un color. El color no decide por sí solo.
 func render_trial(trial: Variant, feedback: String, beat: Dictionary) -> void:
 	trial_box.visible = trial != null
 	if trial == null:
 		return
-	var fraction = clampf(float(trial.progress) / maxf(0.001, float(trial.total)), 0.0, 1.0)
-	trial_title.text = trial.title
-	trial_hint.text = trial.hint
-	trial_meter.text = "%d %%" % roundi(fraction * 100.0)
-	trial_progress.value = fraction
-	trial_feedback.text = feedback
-	trial_feedback.visible = not feedback.is_empty()
-	var phase: String = beat.get("phase", "")
-	var cue: String = beat.get("label", "")
-	var instruction: String = beat.get("detail", "")
-	if cue.is_empty() and trial.id == "roller":
-		cue = "Golpe %s · tira ahora" % beat.get("beat", 0) if beat.get("active", false) else "Espera el próximo golpe"
-	trial_signal.visible = not cue.is_empty()
-	trial_pulse.text = cue if instruction.is_empty() else "%s · %s" % [cue, instruction]
-	var mark: String = str(beat.get("knot", ""))
-	if trial.id == "roller" and phase in ["pull", "decoy", "wait"]:
-		mark = "●" if phase == "pull" else "×" if phase == "decoy" else "–"
-	elif trial.id == "seam" and phase in ["calm", "warning", "pulse"]:
-		mark = "●" if phase == "calm" else "△" if phase == "warning" else "×"
+	var phase: String = beat.get("phase", "wait")
+	var mark = str(beat.get("knot", ""))
+	var verb = "Espera"
+	match trial.id:
+		"knots":
+			trial_title.text = "Tapiz"
+			verb = "Memoriza" if phase == "show" else "Repite el patrón"
+		"roller":
+			trial_title.text = "Rodillo"
+			if phase == "pull" and trial.get("lastPulse", -2) == beat.get("token", -1):
+				phase = "used"
+			verb = {"pull": "Tira", "decoy": "Rebote · espera", "used": "Espera otro golpe"}.get(phase, "Espera el golpe")
+		"seam":
+			trial_title.text = "Costura"
+			var grip = "Abriendo" if beat.get("gripping", false) else "Mantén el agarre"
+			verb = {"calm": grip, "warning": "Suelta", "pulse": "Espera"}.get(phase, "Espera")
+	trial_feedback.text = feedback if feedback.length() <= 24 else ""
+	trial_pulse.text = verb
 	trial_mark.text = mark
 	trial_mark.visible = not mark.is_empty()
-	var urgent = phase in ["warning", "decoy", "pulse"] or not str(beat.get("knot", "")).is_empty()
-	var color = Color.WHITE if contrast else BLOOD if urgent else THREAD
-	# Las señales se consultan varias veces por segundo. Cambia el tema solo al mudar el color.
+	var color = Color.WHITE if contrast else RitualVisual.cue_color(phase, int(mark))
 	if color != _trial_signal_color:
 		_trial_signal_color = color
 		trial_mark.add_theme_color_override("font_color", color)
 		trial_pulse.add_theme_color_override("font_color", color)
+	if _trial_visual.accessibility_name != verb:
+		_trial_visual.accessibility_name = verb
+	_trial_visual.update_signal(trial, beat, phase, contrast, reduced_motion)
 	if is_instance_valid(_trial_recall):
 		_trial_recall.disabled = phase == "show"
+		for button in _trial_inputs:
+			button.disabled = phase == "show"
+	_trial_keyboard.visible = not game.touch_enabled()
+	trial_actions.visible = not _trial_keyboard.visible
 
 
-# Reconstruye los botones táctiles al cambiar de ritual y reutiliza las acciones del teclado.
+# Reconstruye las acciones al cambiar de ritual y comparte las entradas con el teclado.
 func trial_buttons(trial: Variant) -> void:
 	var next_id = str(trial.id) if trial != null else ""
 	if next_id == _last_trial_id:
 		return
 	_last_trial_id = next_id
 	_trial_recall = null
-	for button in trial_actions.get_children():
-		trial_actions.remove_child(button)
-		button.queue_free()
+	_trial_inputs.clear()
+	for row in [trial_actions, _trial_keyboard]:
+		for control in row.get_children():
+			row.remove_child(control)
+			control.queue_free()
 	if trial == null:
 		return
 	if trial.id == "knots":
 		for key in ["1", "2", "3"]:
-			_button(trial_actions, key, game.trial_action.bind(key), true)
-		_trial_recall = _button(trial_actions, "Repetir patrón", func(): game.recall_trial())
+			_trial_inputs.append(_trial_touch_button(key, game.trial_action.bind(key), true))
+		_trial_recall = _trial_touch_button("Repetir", game.recall_trial)
+		_binding(_trial_keyboard, "E", "Ver patrón")
 	elif trial.id == "roller":
-		_button(trial_actions, "Tirar", game.trial_action.bind("pull"), true)
+		_trial_touch_button("Tirar", game.trial_action.bind("pull"), true)
+		_binding(_trial_keyboard, "E", "Tirar")
 	else:
-		var button = _button(trial_actions, "Mantener", func(): pass, true)
-		button.button_down.connect(func(): game.hold_trial = true)
-		button.button_up.connect(func(): game.hold_trial = false)
-	_button(trial_actions, "Soltar", game.leave_trial)
+		var button = _trial_touch_button("Agarre", func(): pass, true)
+		button.button_down.connect(game.touch_use.bind(true))
+		button.button_up.connect(game.touch_use.bind(false))
+		_binding(_trial_keyboard, "E", "Agarre")
+	_trial_touch_button("Salir", game.leave_trial)
+	_binding(_trial_keyboard, "C", "Salir")
+
+
+func _trial_touch_button(label: String, action: Callable, primary: bool = false) -> Button:
+	var button = _button(trial_actions, label, action, primary)
+	button.add_theme_font_size_override("font_size", 14)
+	button.focus_mode = Control.FOCUS_NONE
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if primary:
+		button.add_theme_stylebox_override("normal", _style(Color("#462632"), Color("#a46b72"), Vector2(6, 6), 2))
+		button.add_theme_stylebox_override("hover", _style(Color("#592d3b"), THREAD, Vector2(6, 6), 2))
+		button.add_theme_stylebox_override("pressed", _style(Color("#713748"), BLOOD, Vector2(6, 6), 2))
+	return button
 
 
 # Aplica un color al fondo textil según el menú abierto.
@@ -1094,7 +1305,7 @@ func show_title() -> void:
 		_background(true)
 
 	var margin = _surface(overlay)
-	_title_content = _stack(margin, 8)
+	_title_content = _stack(margin, 6)
 	_title_content.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
 	_title_content.alignment = BoxContainer.ALIGNMENT_CENTER
 
@@ -1102,21 +1313,18 @@ func show_title() -> void:
 	_title_header = _label(heading, "Deversoria-Tristia", 66, INK, serif)
 	_title_header.add_theme_constant_override("outline_size", 3)
 	_title_header.add_theme_color_override("font_outline_color", Color("#10090f"))
-	var subtitle = _label(heading, "El registro de los ausentes", 23, THREAD, serif)
+	var subtitle = _label(heading, "El registro de los ausentes", 19, THREAD, serif)
 	subtitle.add_theme_color_override("font_shadow_color", Color.BLACK)
-	_gap(_title_content, 12)
+	_gap(_title_content, 5)
 	_rule(_title_content, Color("#915462"))
-	var lead = _label(_title_content, "Reúne las tres llaves. La Descosida se acerca cuando apartas la mirada y cada puerta cambia el camino.", 18, INK)
-	lead.add_theme_constant_override("line_spacing", 4)
-	_gap(_title_content, 6)
-
-	_title_choice("Entrar al hotel", "Normal · conservas el progreso tras una captura.", game.start_run.bind("normal"), true)
-	_title_choice("Entrar en Difícil", "Pierdes el progreso de la partida si te captura.", game.start_run.bind("hard"))
-	_gap(_title_content, 3)
-	var secondary = _row(_title_content, 9)
-	_title_action(secondary, "Controles", _show_controls)
-	_title_action(secondary, "Ajustes", game.open_settings.bind("menu"))
-	_title_action(secondary, "Extras", _show_extras)
+	_gap(_title_content, 2)
+	_title_choice("Entrar al hotel", "Conserva tu progreso", game.start_run.bind("normal"), true)
+	_title_choice("Modo difícil", "Reinicio al caer", game.start_run.bind("hard"))
+	_gap(_title_content, 2)
+	var secondary = _row(_title_content, 6)
+	_title_action(secondary, "Controles", "controls", _show_controls)
+	_title_action(secondary, "Ajustes", "settings", game.open_settings.bind("menu"))
+	_title_action(secondary, "Extras", "extras", _show_extras)
 	_layout_title()
 
 
@@ -1133,7 +1341,7 @@ func _title_choice(title: String, description: String, action: Callable, primary
 	var choice_row = _row(_title_content, 10)
 	var button = _button(choice_row, title, action)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.custom_minimum_size.y = 63
+	button.custom_minimum_size.y = 54 if primary else 52
 	button.tooltip_text = description
 	for tint in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
 		button.add_theme_color_override(tint, Color.TRANSPARENT)
@@ -1141,26 +1349,33 @@ func _title_choice(title: String, description: String, action: Callable, primary
 	button.add_theme_stylebox_override("hover", _style(Color("#633040"), Color("#f39e98"), Vector2.ZERO, 3))
 	button.add_theme_stylebox_override("pressed", _style(Color("#754052"), Color("#ffbdb4"), Vector2.ZERO, 4))
 	var inset = _surface(button)
-	inset.offset_left = 16
-	inset.offset_right = -17
+	inset.offset_left = 11
+	inset.offset_right = -12
 	var contents = _row(inset, 10)
 	_full(contents)
+	_symbol(contents, HotelSignals.object_texture("door" if primary else "danger"), Color("#f0bba9") if primary else THREAD, 20.0)
 	var details = _stack(contents, 0)
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	details.alignment = BoxContainer.ALIGNMENT_CENTER
-	_label(details, title, 19, INK)
-	_label(details, description, 14, Color("#e4cdca"))
-	var glyph = _label(contents, "›", 28, THREAD, serif)
-	glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var name = _label(details, title, 18, INK)
+	name.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var detail = _label(details, description, 12, Color("#e4cdca"))
+	detail.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_symbol(contents, HotelSignals.object_texture("resume"), THREAD, 15.0)
 	_focus_first(button)
 
 
 # Construye los accesos secundarios de la portada con el mismo ancho.
-func _title_action(parent: Node, title: String, action: Callable) -> void:
+func _title_action(parent: Node, title: String, icon: String, action: Callable) -> void:
 	var button = _button(parent, title, action)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.custom_minimum_size.y = 40
-	button.add_theme_stylebox_override("normal", _style(Color("#1d1520e8"), Color("#694e58"), Vector2(11, 6)))
+	button.custom_minimum_size.y = 39
+	button.add_theme_font_size_override("font_size", 14)
+	button.icon = HotelSignals.object_texture(icon)
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", 14)
+	button.add_theme_stylebox_override("normal", _style(Color("#1d1520e8"), Color("#694e58"), Vector2(7, 5)))
 
 
 # Ajusta el texto y el encuadre según el tamaño de la ventana.
@@ -1173,67 +1388,110 @@ func _layout_title() -> void:
 	var column = minf(548.0, width - left * 2.0)
 	_title_content.offset_left = left
 	_title_content.offset_right = left + column
-	_title_content.offset_top = -minf(276.0, height * 0.42)
-	_title_content.offset_bottom = minf(276.0, height * 0.42)
-	_title_header.add_theme_font_size_override("font_size", clampi(roundi(column / 8.8), 31, 67))
+	_title_content.offset_top = -minf(276.0, height * 0.46)
+	_title_content.offset_bottom = minf(276.0, height * 0.46)
+	_title_header.add_theme_font_size_override("font_size", clampi(roundi(column / 8.8), 30, 48 if height < 450.0 else 67))
 	if _title_scene != null:
 		_title_scene.set_shader_parameter("aspect", width / height)
 
 
 # Abre la referencia de teclado dentro del menú principal.
 func _show_controls() -> void:
-	var page = new_card("Controles", "Deversoria-Tristia")
+	var page = new_card("Controles")
 	_controls_open = true
 	var hints = scroll(page)
 	for control in [
-		["WASD", "Caminar · también puedes usar las flechas"],
-		["Ratón", "Mirar · Q/R y Z/X ofrecen una alternativa"],
-		["Mayús", "Correr"],
-		["F", "Encender o apagar la linterna"],
-		["B", "Colocar una pila de repuesto"],
-		["E", "Interactuar · mantenla si la prueba lo indica"],
-		["1 · 2 · 3", "Elegir un nudo o desenredar el estambre"],
-		["C", "Soltar la prueba"],
-		["J", "Consultar el registro"],
-		["Esc", "Pausar o saltar la captura"],
+		["WASD / ↑↓←→", "Caminar", "controls"],
+		["Ratón / Q R Z X", "Mirar", "interact"],
+		["Mayús", "Correr", "resume"],
+		["F", "Linterna", "lamp"],
+		["B", "Poner pila", "battery"],
+		["E", "Interactuar", "interact"],
+		["1 · 2 · 3", "Puntadas", "trial"],
+		["C", "Salir del ritual", "exit"],
+		["T", "Marcar con hilo", "thread"],
+		["J", "Álbum", "journal"],
+		["Esc", "Pausa / saltar", "pause"],
 	]:
-		var strip = _frame(hints, Color("#21161e"), EDGE, Vector2(10, 6))
-		var row = _row(strip, 11)
-		_keycap(row, control[0])
-		var line = _label(row, control[1], 16, INK)
+		var strip = _frame(hints, Color("#21161e"), EDGE, Vector2(7, 4))
+		var row = _row(strip, 6)
+		_symbol(row, HotelSignals.object_texture(control[2]), HotelSignals.object_color(control[2]), 17.0)
+		var line = _label(row, control[1], 14, INK)
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		_keycap(row, control[0])
 	menu_button(page, "Volver al menú", show_title)
 
 # Extras muestra el identificador solicitado. El sitio se abre únicamente al pulsar su botón.
 func _show_extras() -> void:
 	var page = new_card("Extras", "Tech-Flow")
 	_controls_open = true
-	var wallet_card = _frame(page, Color("#21161e"), Color("#715447"), Vector2(15, 12))
-	var row = _row(wallet_card, 12)
+	var pane = ScrollContainer.new()
+	pane.name = "ContenidoExtras"
+	pane.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pane.follow_focus = true
+	page.add_child(pane)
+	var contents = _stack(pane, 10)
+	contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var wallet_card = _frame(contents, Color("#21161e"), Color("#715447"), Vector2(12, 10))
+	var row = BoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 12)
+	wallet_card.add_child(row)
 	var emblem = TextureRect.new()
 	emblem.texture = load(TECH_FLOW_EMBLEM)
 	emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	emblem.custom_minimum_size = Vector2(52, 52)
+	emblem.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	emblem.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	emblem.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(emblem)
 	var info = _stack(row, 4)
-	_label(info, "ID de Binance", 16, THREAD)
-	_label(info, BINANCE_ID, 28, INK, mono)
-	var result = _label(page, "", 15, MUTED)
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var heading = _label(info, "ID de Binance", 16, THREAD)
+	heading.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var identifier = _label(info, BINANCE_ID, 28, INK, mono)
+	identifier.name = "IdentificadorBinance"
+	identifier.autowrap_mode = TextServer.AUTOWRAP_OFF
+	var actions = BoxContainer.new()
+	actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	actions.add_theme_constant_override("separation", 10)
+	contents.add_child(actions)
+	var result = _label(contents, "", 15, MUTED)
 	result.hide()
-	menu_button(page, "Copiar ID", func():
+	var copy_button = menu_button(actions, "Copiar ID", func():
 		DisplayServer.clipboard_set(BINANCE_ID)
 		result.text = "ID copiado al portapapeles." if DisplayServer.clipboard_get() == BINANCE_ID else "Puedes copiar el ID indicado arriba."
 		result.show()
 	)
-	menu_button(page, "techflowofficial.vercel.app ↗", func():
+	copy_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var web_button = menu_button(actions, "techflowofficial.vercel.app ↗", func():
 		var opened = OS.shell_open(TECH_FLOW_URL)
 		result.text = "Se solicitó abrir el navegador." if opened == OK else "No se pudo abrir el navegador. Usa la dirección del botón."
 		result.show()
 	)
+	web_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_button(page, "Volver al menú", show_title)
+	var resize = func():
+		var short = canvas.size.y < 440.0
+		var narrow = canvas.size.x < 390.0
+		row.vertical = narrow and not short
+		actions.vertical = canvas.size.x < 560.0 or not short
+		emblem.custom_minimum_size = Vector2.ONE * (28.0 if narrow and short else 52.0)
+		var number_size = 23 if narrow and short else 28
+		if identifier.get_theme_font_size("font_size") != number_size:
+			identifier.add_theme_font_size_override("font_size", number_size)
+		var limit = maxf(54.0, canvas.size.y - 216.0)
+		pane.custom_minimum_size.y = minf(contents.get_combined_minimum_size().y + 4.0, limit)
+	# Desplaza el contenido, mientras el botón de regreso permanece visible fuera de la zona de scroll.
+	contents.minimum_size_changed.connect(resize)
+	canvas.resized.connect(resize)
+	page.tree_exiting.connect(func():
+		if canvas.resized.is_connected(resize):
+			canvas.resized.disconnect(resize)
+	, CONNECT_ONE_SHOT)
+	resize.call()
 
 
 # Vuelve a la portada cuando Esc se pulsa en Controles o Extras.
@@ -1271,17 +1529,27 @@ func new_card(title: String, subtitle: String = "") -> VBoxContainer:
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	overlay.add_child(center)
 	_full(center)
-	var display_width = maxf(300, canvas.size.x)
-	var margin = 42.0 if display_width > 680.0 else 20.0
 	var accent = Color("#944b59") if screen not in ["journal", "settings"] else Color("#78584f") if screen == "journal" else Color("#665062")
 	var panel = _frame(center, Color("#160e17"), accent, Vector2(9, 9))
-	panel.custom_minimum_size.x = minf(698.0, display_width - margin)
-	card = _stack(_pad(panel, 25, 20), 10)
+	var inset = _pad(panel, 25, 20)
+	card = _stack(inset, 8)
 	var header = _label(card, title, 37, INK, serif)
 	header.add_theme_constant_override("line_spacing", -3)
 	if not subtitle.is_empty():
-		var detail = _label(card, subtitle, 16, THREAD, sans)
+		var detail = _label(card, subtitle, 15, THREAD, sans)
 		detail.add_theme_constant_override("line_spacing", 2)
+	var fit_width = func():
+		var display_width = maxf(260.0, center.size.x)
+		var small = display_width < 460.0 or center.size.y < 430.0
+		var margin = 42.0 if display_width > 680.0 else 16.0
+		panel.custom_minimum_size.x = minf(698.0, display_width - margin)
+		for side in ["left", "right"]:
+			inset.add_theme_constant_override("margin_" + side, 12 if small else 25)
+		for side in ["top", "bottom"]:
+			inset.add_theme_constant_override("margin_" + side, 9 if small else 17)
+		header.add_theme_font_size_override("font_size", 29 if small else 37)
+	center.resized.connect(fit_width)
+	fit_width.call()
 	_rule(card, accent.darkened(0.1))
 	_stitches(panel, accent.lightened(0.13), 5.0)
 	return card
@@ -1300,14 +1568,21 @@ func article(parent: Node, title: String, text: String) -> void:
 # Limita la altura para mantener visibles los botones de salida.
 func scroll(parent: Node) -> VBoxContainer:
 	var pane = ScrollContainer.new()
-	var limit = clampf(canvas.size.y - (303.0 if screen == "journal" else 275.0), 132.0, 390.0)
-	pane.custom_minimum_size.y = 132.0
+	pane.custom_minimum_size.y = 112.0
 	pane.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	pane.follow_focus = true
 	parent.add_child(pane)
-	var contents = _stack(pane, 9)
+	var contents = _stack(pane, 6)
 	contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	contents.minimum_size_changed.connect(func(): pane.custom_minimum_size.y = clampf(contents.get_combined_minimum_size().y + 4.0, 132.0, limit))
+	var fit_height = func():
+		var small = canvas.size.y < 410.0
+		var reserve_height = 182.0 if small else 250.0 if screen == "journal" else 211.0
+		var limit = clampf(canvas.size.y - reserve_height, 104.0, 465.0)
+		pane.custom_minimum_size.y = clampf(contents.get_combined_minimum_size().y + 4.0, 92.0, limit)
+	contents.minimum_size_changed.connect(fit_height)
+	canvas.resized.connect(fit_height)
+	pane.tree_exiting.connect(func(): canvas.resized.disconnect(fit_height))
+	fit_height.call()
 	return contents
 
 
@@ -1375,6 +1650,11 @@ func menu_button(parent: Node, title: String, action: Callable) -> Button:
 	var button = _button(parent, title, action, primary)
 	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var icon_kind: String = {"Continuar": "resume", "Ajustes": "settings", "Volver al menú": "exit"}.get(title, "")
+	if not icon_kind.is_empty():
+		button.icon = HotelSignals.object_texture(icon_kind)
+		button.add_theme_constant_override("icon_max_width", 18)
+		button.expand_icon = true
 	_focus_first(button)
 	return button
 

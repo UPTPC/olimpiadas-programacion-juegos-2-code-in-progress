@@ -11,6 +11,8 @@ const Film = preload("res://scripts/capture_motion.gd")
 const FilmEffects = preload("res://scripts/film_effects.gd")
 const MemoryEcho = preload("res://scripts/memory_echo.gd")
 const YarnHazard = preload("res://scripts/yarn_hazard.gd")
+const ThreadMarks = preload("res://scripts/thread_marks.gd")
+const JournalView = preload("res://scripts/journal_view.gd")
 const PREFS = "user://deversoria_tristia.cfg"
 const EYE = 1.58
 const BATTERY_BOOST = 42.0
@@ -28,10 +30,12 @@ var film_effects: CanvasLayer
 var film = Film.new()
 var memory: Node3D
 var yarn: Node3D
+var trail_marks: Node3D
 var screen = "menu"
 var settings_from = "menu"
 var run: Dictionary = {}
 var journal: Dictionary = {}
+var pinned_doors: Dictionary = {}
 var prefs: Dictionary = {
 	"vol": 82, "sensitivity": 52, "captions": true, "reduced": false, "touch": false,
 	"contrast": false, "hints": true, "pointer_free": false, "diagnostics": false,
@@ -58,6 +62,7 @@ var captures = 0
 var reroutes = 0
 var active_trial: Variant = null
 var trial_feedback = ""
+var trial_feedback_until = 0.0
 var hold_trial = false
 var last_beat = -1
 var trial_clock = 0.0
@@ -69,6 +74,7 @@ var target: Dictionary = {}
 var interaction_points: Array[Dictionary] = []
 var hud_delay = 0.0
 var touch_directions: Dictionary = {}
+var look_finger = -1
 var capture_elapsed = 0.0
 var capture_duration = Film.FULL_DURATION
 var capture_stage = -1
@@ -131,6 +137,8 @@ func _ready() -> void:
 	add_child(memory)
 	yarn = YarnHazard.new()
 	add_child(yarn)
+	trail_marks = ThreadMarks.new()
+	add_child(trail_marks)
 	ui = Interface.new()
 	add_child(ui)
 	ui.setup(self)
@@ -160,12 +168,26 @@ func _load_settings() -> void:
 	var config = ConfigFile.new()
 	if config.load(PREFS) == OK:
 		for key in prefs:
-			prefs[key] = config.get_value("ajustes", key, prefs[key])
+			prefs[key] = _setting_value(key, config.get_value("ajustes", key, prefs[key]), prefs[key])
 	_apply_volume()
+
+## Conserva el tipo de cada opción y limita números editados fuera de Godot.
+func _setting_value(key: String, value: Variant, fallback: Variant) -> Variant:
+	if fallback is bool:
+		return value if value is bool else fallback
+	if not (value is int or value is float) or not is_finite(float(value)):
+		return fallback
+	match key:
+		"vol": return roundi(clampf(value, 0.0, 100.0))
+		"sensitivity": return roundi(clampf(value, 1.0, 100.0))
+		"quality": return roundi(clampf(value, 0.0, 3.0))
+	return fallback
 
 ## Guarda una preferencia y aplica sus efectos inmediatamente.
 func set_option(key: String, value: Variant) -> void:
-	prefs[key] = value
+	if not prefs.has(key):
+		return
+	prefs[key] = _setting_value(key, value, prefs[key])
 	var config = ConfigFile.new()
 	for option in prefs:
 		config.set_value("ajustes", option, prefs[option])
@@ -197,6 +219,7 @@ func touch_enabled() -> bool:
 func _set_screen(next: String) -> void:
 	screen = next
 	touch_directions.clear()
+	look_finger = -1
 	hold_trial = false
 	var playing = next == "playing"
 	var capturing = next == "capture"
@@ -218,9 +241,14 @@ func _set_screen(next: String) -> void:
 ## Libera las escenas temporales y vuelve a la pantalla de título.
 func show_menu() -> void:
 	run.clear()
+	pinned_doors.clear()
+	trail_marks.clear()
 	memory.close()
 	yarn.reset()
-	active_trial = null
+	leave_trial()
+	target = {}
+	interaction_points.clear()
+	echo_pending_rebuild = false
 	flashlight = false
 	threat.end_capture()
 	threat.hide()
@@ -232,6 +260,7 @@ func show_menu() -> void:
 func start_run(difficulty: String, seed_hint: int = -1) -> void:
 	run = Rules.create_run(difficulty, seed_hint)
 	journal.clear()
+	pinned_doors.clear()
 	elapsed = 0.0
 	stress = 0.0
 	battery = 100.0
@@ -244,7 +273,6 @@ func start_run(difficulty: String, seed_hint: int = -1) -> void:
 	sound_caption = ""
 	rebuild("start")
 	_set_screen("playing")
-	_say("Busca la nota junto al mostrador. Los repuestos se guardan para más tarde.", 5.0)
 	_update_hud()
 
 ## Cambia la planta y restablece la ubicación solo cuando la geometría lo exige.
@@ -254,6 +282,8 @@ func rebuild(reason: String) -> void:
 	var old_yaw = yaw
 	leave_trial()
 	yarn.reset()
+	var torn_marks: bool = trail_marks.count() > 0
+	trail_marks.clear()
 	if run.phase == "key":
 		Rules.get_trial(run)
 	hotel.build(run)
@@ -280,18 +310,23 @@ func rebuild(reason: String) -> void:
 	warned = false
 	_refresh_interactions()
 	hud_delay = 0.0
-	target.clear()
 	_update_view()
+	if torn_marks and reason == "blackout":
+		sound.play("rip", null, -8.0)
+		_say("Hilo cortado")
 
 ## Distribuye teclado, ratón y arrastre táctil según la pantalla activa.
 func _input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch and not event.pressed and event.index == look_finger:
+		look_finger = -1
 	if screen == "playing":
 		if event is InputEventMouseMotion:
 			var dragging = prefs.pointer_free and not touch_enabled() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or dragging:
 				_look(event.relative)
-		if event is InputEventScreenDrag and touch_enabled() and event.position.x > get_viewport().get_visible_rect().size.x * 0.29:
+		if event is InputEventScreenDrag and event.index == look_finger:
 			_look(event.relative * 1.7)
+			get_viewport().set_input_as_handled()
 	if event is InputEventKey:
 		var key = event.physical_keycode if event.physical_keycode != 0 else event.keycode
 		if screen == "playing" and key == KEY_E and not event.pressed:
@@ -315,6 +350,7 @@ func _input(event: InputEvent) -> void:
 				KEY_F: toggle_lamp()
 				KEY_B: use_battery()
 				KEY_J: open_journal()
+				KEY_T: toggle_trail_knot()
 				KEY_E: touch_use(true)
 				KEY_C: leave_trial()
 				KEY_1, KEY_KP_1: _number_input("1")
@@ -325,6 +361,19 @@ func _input(event: InputEvent) -> void:
 		elif screen == "journal" and key == KEY_J:
 			toggle_pause()
 			get_viewport().set_input_as_handled()
+
+## Solo un dedo que empieza sobre el escenario puede mover la cámara.
+func _unhandled_input(event: InputEvent) -> void:
+	if screen != "playing" or not touch_enabled() or look_finger != -1:
+		return
+	if not event is InputEventScreenTouch or not event.pressed:
+		return
+	if event.position.x <= get_viewport().get_visible_rect().size.x * 0.29:
+		return
+	for button: BaseButton in ui.find_children("*", "BaseButton", true, false):
+		if button.is_visible_in_tree() and button.get_global_rect().has_point(event.position):
+			return
+	look_finger = event.index
 
 ## Convierte movimiento del puntero a orientación y limita la inclinación.
 func _look(motion: Vector2) -> void:
@@ -370,7 +419,7 @@ func toggle_lamp() -> void:
 		return
 	if not flashlight and battery < 4.0 and reserve <= 0:
 		if not _consume_battery():
-			_say("Espera a que la linterna recupere carga de emergencia.")
+			_say("Recargando · espera")
 			return
 	flashlight = not flashlight
 	lamp.visible = flashlight
@@ -385,7 +434,7 @@ func _consume_battery() -> bool:
 	run.spare_batteries -= 1
 	battery = minf(100.0, battery + BATTERY_BOOST)
 	sound.play("cell_fit")
-	_say("Batería instalada. Repuestos: %d." % run.spare_batteries)
+	_say("Batería instalada", 1.4)
 	return true
 
 ## Resuelve la recarga solicitada por el jugador.
@@ -393,7 +442,22 @@ func use_battery() -> void:
 	if screen != "playing":
 		return
 	if not _consume_battery():
-		_say("No tienes repuestos." if run.spare_batteries == 0 else "La linterna está prácticamente llena.")
+		_say("Sin repuestos" if run.spare_batteries == 0 else "Carga llena")
+	_update_hud()
+
+## Fija o recoge un nudo visible del recorrido. No se puede hacer durante un ritual o un enredo.
+func toggle_trail_knot() -> void:
+	if screen != "playing" or active_trial != null or yarn.active:
+		return
+	match trail_marks.toggle(location, _facing()):
+		"placed":
+			sound.play("stitch", location)
+			_say("Hilo marcado", 1.2)
+		"removed":
+			sound.play("knot", location, -5.0)
+			_say("Hilo recogido", 1.2)
+		"full":
+			_say("Recoge un hilo", 1.6)
 	_update_hud()
 
 ## Usa Escape para cerrar la pantalla activa sin perder el contexto.
@@ -413,12 +477,10 @@ func toggle_pause() -> void:
 ## Agrupa reanudar, ajustes y salida al menú de título.
 func open_pause() -> void:
 	_set_screen("pause")
-	var card = ui.new_card("Pausa", "Deversoria-Tristia")
+	var card = ui.new_card("Pausa")
 	ui.menu_button(card, "Continuar", _set_screen.bind("playing"))
 	ui.menu_button(card, "Ajustes", open_settings.bind("pause"))
 	ui.menu_button(card, "Volver al menú", show_menu)
-	ui.paragraph(card, "WASD o flechas · Q/R mirar a los lados · Z/X mirar arriba y abajo")
-	ui.paragraph(card, "F luz · B batería · E tocar o mantener · 1–3 nudos · C soltar · J registro")
 
 ## Crea los controles que cambian preferencias de sonido, imagen y acceso.
 func open_settings(from: String) -> void:
@@ -430,10 +492,10 @@ func open_settings(from: String) -> void:
 	ui.slider(contents, "Sensibilidad", prefs.sensitivity, 1, 100, func(value): set_option("sensitivity", value))
 	ui.select(contents, "Calidad gráfica", ["Automática", "Baja", "Media", "Alta"], prefs.quality, func(value): set_option("quality", value))
 	for option in [
-		["captions", "Subtítulos de sonido direccionales"], ["hints", "Ayuda contextual"],
-		["contrast", "Contraste alto de la interfaz"], ["reduced", "Reducir movimiento y destellos"],
-		["pointer_free", "Puntero libre · arrastra para mirar"], ["touch", "Mostrar controles táctiles"],
-		["diagnostics", "Diagnóstico de rendimiento"],
+		["captions", "Subtítulos"], ["hints", "Ayuda contextual"],
+		["contrast", "Contraste alto"], ["reduced", "Movimiento reducido"],
+		["pointer_free", "Puntero libre"], ["touch", "Controles táctiles"],
+		["diagnostics", "Rendimiento"],
 	]:
 		var key = option[0]
 		ui.toggle(contents, option[1], prefs[key], func(value): set_option(key, value))
@@ -492,13 +554,12 @@ func _update_yarn(delta: float) -> void:
 			leave_trial()
 			stress = minf(1.0, stress + 0.17)
 			sound.play("stitch")
-			_say("El estambre te atrapó. Suelta los nudos en orden.")
 			_update_hud()
 		"expired":
 			stress = minf(1.0, stress + 0.23)
 			threat.hear(location, "clatter", 1.25)
 			sound.play("rip")
-			_say("Rompiste el hilo a la fuerza. El ruido delató tu posición.")
+			_say("El hilo se desgarró")
 
 ## Da prioridad a desatar el ovillo antes de entregar una cifra al ritual.
 func _number_input(key: String) -> void:
@@ -518,7 +579,7 @@ func disentangle_input(key: String) -> void:
 			threat.hear(location, "clatter", 0.82)
 		"escaped":
 			sound.play("seam")
-			_say("El último hilo cayó al suelo.")
+			_say("Hilo suelto")
 	_update_hud()
 
 ## Lee la posición física de una tecla independientemente del idioma del teclado.
@@ -586,7 +647,7 @@ func _update_lamp(delta: float) -> void:
 			flashlight = false
 			hotel.set_detail_active(false)
 			sound.play("click")
-			_say("La linterna se agotó. Recuperará un poco de carga en la oscuridad.")
+			_say("Sin luz · recargando")
 	elif battery < 24.0:
 		battery = minf(24.0, battery + delta * 2.6)
 	lamp.visible = flashlight
@@ -616,12 +677,14 @@ func _update_blackout() -> void:
 			rebuild("blackout")
 			sound.room(true, true)
 			sound.play("door")
-			_caption("Se corta el zumbido. Las puertas cambian de sitio.")
+			_caption("Apagón · el hotel se mueve")
 		return
 	if not run.blackout and not warned and blackout_at - elapsed < 2.4:
 		warned = true
-		sound.play("rumble")
-		_caption("Cruje el cableado dentro de las paredes.")
+		sound.play("rumble", hotel.desk + Vector3.UP * 0.4, 2.5)
+		_caption("Cruje el cableado")
+	var anticipation = smoothstep(0.0, 2.4, 2.4 - (blackout_at - elapsed)) if warned and not run.blackout else 0.0
+	sound.anticipate_blackout(anticipation)
 
 ## Combina distancia, estrés, ruidos y visibilidad para graduar la tensión.
 func _update_dread(delta: float, watching: bool) -> void:
@@ -633,6 +696,8 @@ func _update_dread(delta: float, watching: bool) -> void:
 			sound.footstep("stalk", hotel.surface_at(threat.position), threat.position + Vector3.UP * 0.25, 0.0 if clear else -7.0)
 			if gap < 7.0 and threat.mode == "chase":
 				sound.play("stitch", threat.position + Vector3.UP * 0.82, -6.0)
+			elif gap < 5.0:
+				sound.play("seam", threat.position + Vector3.UP * 0.66, -10.0 if clear else -17.0)
 			if gap < 15.0 and threat.mode not in ["frozen", "listen", "listening"]:
 				var toward = (threat.position - location).normalized()
 				var side = toward.dot(camera.global_transform.basis.x)
@@ -649,7 +714,7 @@ func _update_dread(delta: float, watching: bool) -> void:
 		breath_at = elapsed + 2.45
 		sound.play("breath")
 		threat.hear(location, "breath", (3.8 + stress * 4.4) / 6.6)
-		_caption("Tu respiración se oye en el pasillo.", 1.35)
+		_caption("Respiración agitada", 1.35)
 	if elapsed >= drip_at:
 		drip_at = elapsed + randf_range(3.2, 7.5)
 		var drops = hotel.anchors
@@ -658,25 +723,28 @@ func _update_dread(delta: float, watching: bool) -> void:
 	if elapsed >= whisper_at:
 		whisper_at = elapsed + randf_range(12.0, 26.0)
 		if not flashlight or stress > 0.25:
-			sound.play("whisper")
-			_caption("Una voz repite un número sin terminarlo.", 2.3)
+			var source: Vector3 = threat.position if gap < 13.0 else hotel.desk
+			var obstruction = -8.0 if not hotel.clear_path(location, source) else 0.0
+			sound.play("whisper", source + Vector3.UP * 1.1, obstruction)
+			_caption("Un número entre susurros", 2.3)
 
 ## Reconstruye los puntos interactivos al cambiar la planta o consumir un objeto.
 func _refresh_interactions() -> void:
+	target = {}
 	interaction_points.clear()
 	for door in hotel.doors:
 		var point = door.position + door.normal * 0.61
 		point.y = 0
-		var title = "Examinar la salida" if door.id == "exit" else "Cruzar la puerta " + str(door.number)
+		var title = "Salida" if door.id == "exit" else "Puerta " + str(door.number)
 		interaction_points.append({"kind": "door", "id": door.id, "point": point, "label": title})
 	if run.phase == "key":
-		interaction_points.append({"kind": "trial", "point": hotel.desk, "label": Rules.get_trial(run).title})
+		interaction_points.append({"kind": "trial", "point": hotel.desk, "label": "Ritual"})
 	elif run.clue != null:
-		interaction_points.append({"kind": "note", "point": hotel.desk, "label": "Leer la nota"})
+		interaction_points.append({"kind": "note", "point": hotel.desk, "label": "Ver secuencia"})
 	var has_record = Rules.get_archive_record(run) != null
 	hotel.set_archive_visible(has_record)
 	if has_record:
-		interaction_points.append({"kind": "archive", "point": hotel.archive, "label": "Leer la carpeta"})
+		interaction_points.append({"kind": "archive", "point": hotel.archive, "label": "Abrir archivo"})
 	for pickup in hotel.battery_spots.duplicate():
 		if run.batteries_taken.has(pickup.id):
 			hotel.hide_battery(pickup.id)
@@ -686,7 +754,7 @@ func _refresh_interactions() -> void:
 	var has_echo = chapter < MemoryEcho.CORE_COUNT and hotel.echo_position.is_finite() and not run.echoes_seen.has(chapter)
 	hotel.set_echo_visible(has_echo)
 	if has_echo:
-		interaction_points.append({"kind": "echo", "id": chapter, "point": hotel.echo_position, "label": "Revivir el recuerdo"})
+		interaction_points.append({"kind": "echo", "id": chapter, "point": hotel.echo_position, "label": "Revivir"})
 
 ## Puntúa distancia y alineación antes de costear una consulta de colisión.
 func _find_target() -> void:
@@ -694,18 +762,25 @@ func _find_target() -> void:
 	if active_trial != null or yarn.active:
 		return
 	var best = 0.0
+	var nearest: Dictionary = {}
 	var facing = _facing()
 	for candidate in interaction_points:
-		var offset = candidate.point - location
+		var point: Variant = candidate.get("point")
+		if not point is Vector3 or not point.is_finite():
+			continue
+		var offset: Vector3 = point - location
 		var distance_squared = offset.length_squared()
 		if distance_squared > 2.05 * 2.05:
 			continue
 		var dist = sqrt(distance_squared)
 		var alignment = 0.88 if dist < 0.34 else offset.dot(facing) / dist
 		var score = alignment - dist * 0.16
-		if alignment > 0.54 and score > best and hotel.clear_path(location, candidate.point):
+		if alignment > 0.54 and score > best and hotel.clear_path(location, point):
 			best = score
-			target = candidate
+			nearest = candidate
+	# La mira conserva su propia copia. Abrir una prueba nunca borra su entrada del mapa.
+	if not nearest.is_empty():
+		target = nearest.duplicate()
 
 ## Describe la acción con las pistas que el jugador puede distinguir en luz u oscuridad.
 func _target_label() -> String:
@@ -713,10 +788,9 @@ func _target_label() -> String:
 		return ""
 	if not flashlight:
 		match target.kind:
-			"door": return "Palpar una puerta"
-			"note": return "Palpar el papel"
-			"archive": return "Palpar una carpeta"
-	return target.label
+			"door": return "Palpar puerta"
+			"note", "archive": return "Hace falta luz"
+	return target.get("label", "")
 
 ## Resuelve el objetivo seleccionado y reconfigura la planta al cruzar una puerta.
 func perform_interaction(candidate: Dictionary) -> void:
@@ -724,7 +798,7 @@ func perform_interaction(candidate: Dictionary) -> void:
 		return
 	var kind = candidate.get("kind", "")
 	if kind in ["note", "archive"] and not flashlight:
-		_say("Enciende la linterna para poder leer.")
+		_say("F · Linterna" if not touch_enabled() else "Enciende la linterna")
 		return
 	match kind:
 		"note":
@@ -732,11 +806,12 @@ func perform_interaction(candidate: Dictionary) -> void:
 				journal[run.keys.size()] = run.clue
 				open_journal()
 		"archive":
-			if Rules.read_archive_record(run) != null:
+			var record: Variant = Rules.read_archive_record(run)
+			if record != null:
 				_refresh_interactions()
 				_collect_reserve()
 				sound.play("key")
-				open_journal()
+				replay_record(record.slot)
 		"trial":
 			open_trial()
 		"battery":
@@ -749,7 +824,7 @@ func perform_interaction(candidate: Dictionary) -> void:
 				return
 			var result = Rules.cross_door(run, candidate.id)
 			if result == "blocked":
-				_say("Recupera la llave de esta ala antes de cruzar.")
+				_say("Falta la llave")
 				return
 			if result not in ["wrong", "correct"]:
 				return
@@ -759,9 +834,9 @@ func perform_interaction(candidate: Dictionary) -> void:
 			if result == "wrong":
 				reroutes += 1
 				stress = minf(1.0, stress + 0.07)
-				_say("El hotel cambió la ruta. La secuencia sigue siendo la misma.")
+				_say("El hotel cambió")
 			else:
-				_say("La secuencia era correcta. Busca dónde está cosida la llave.")
+				_say("Secuencia correcta")
 
 ## Marca el repuesto por ala para impedir que reaparezca al regenerar la planta.
 func _collect_battery(id: String) -> void:
@@ -770,9 +845,8 @@ func _collect_battery(id: String) -> void:
 	run.batteries_taken[id] = true
 	run.spare_batteries += 1
 	_refresh_interactions()
-	target = {}
 	sound.play("pull", null, -6.0)
-	_say("Batería guardada. Repuestos: %d." % run.spare_batteries)
+	_say("Repuesto +1", 1.4)
 	_update_hud()
 
 ## Los ecos opcionales se encuentran en el ala actual. Los finales y premios llaman al mismo reproductor.
@@ -826,6 +900,8 @@ func _update_echo(delta: float) -> void:
 	var before = echo_origin.basis.get_euler()
 	camera.position = echo_origin.origin.lerp(echo_view_position, settling)
 	camera.rotation = Vector3(lerp_angle(before.x, echo_view_rotation.x, settling), lerp_angle(before.y, echo_view_rotation.y, settling), 0.0)
+	if not prefs.reduced:
+		camera.fov = lerpf(70.0, 62.0, settling * (0.66 + memory.timeline_progress() * 0.34))
 	ui.fade((1.0 - settling) * 0.56)
 	# La pose y la cámara siguen a la tasa de render. El texto cambia mucho menos a menudo.
 	echo_hud_time -= delta
@@ -869,7 +945,7 @@ func close_echo(completed: bool) -> void:
 		open_journal()
 		return
 	if completed:
-		_say("Guardaste el recuerdo en el registro.")
+		_say("Recuerdo guardado")
 	_find_target()
 	_update_hud()
 
@@ -878,14 +954,15 @@ func open_trial() -> void:
 	active_trial = Rules.get_trial(run)
 	if active_trial == null:
 		return
-	trial_feedback = active_trial.intro
+	trial_feedback = ""
+	trial_feedback_until = 0.0
 	last_beat = -1
 	trial_clock = 0.0
 	Rules.reset_trial_timing(active_trial)
 	ui.trial_buttons(active_trial)
 	sound.play("wet", hotel.desk)
 	threat.hear(location, "touch")
-	target.clear()
+	target = {}
 
 ## Devuelve el control de movimiento y retira la ayuda contextual del ritual.
 func leave_trial() -> void:
@@ -933,6 +1010,7 @@ func trial_action(action: String, delta: float = 0.0) -> void:
 		sound.play(event.cue, hotel.desk)
 	if not event.message.is_empty():
 		trial_feedback = event.message
+		trial_feedback_until = elapsed + 1.2
 	hotel.update_trial_visual(active_trial.progress / active_trial.total)
 	if event.complete:
 		var chapter = run.keys.size()
@@ -942,7 +1020,7 @@ func trial_action(action: String, delta: float = 0.0) -> void:
 		leave_trial()
 		_collect_reserve()
 		sound.play("key")
-		_say("%s   Llave %s · Registro actualizado." % [event.message, key], 5.4)
+		_say("Llave %s" % key, 2.4)
 		if not run.echoes_seen.has(chapter):
 			echo_pending_rebuild = true
 			_play_echo(chapter, _stage_near_player())
@@ -951,6 +1029,8 @@ func trial_action(action: String, delta: float = 0.0) -> void:
 
 ## Actualiza la planta tras obtener una llave y da un margen antes de otra captura.
 func _rebuild_after_key() -> void:
+	if run.phase == "exit":
+		trail_marks.clear()
 	hotel.build(run)
 	if not hotel.walkable(location, 0.26):
 		location = hotel.desk
@@ -962,41 +1042,47 @@ func _rebuild_after_key() -> void:
 func _collect_reserve() -> void:
 	reserve += Rules.claim_rewards(run)
 
-## Reúne pistas útiles, archivos y las escenas disponibles para volver a ver.
+## Abre el álbum. Los números y las marcas de puerta son los mismos que en el hotel.
 func open_journal() -> void:
 	if screen not in ["playing", "journal"]:
 		return
 	_set_screen("journal")
-	var card = ui.new_card("Registro", "Llaves grabadas · " + " / ".join(run.keys) if not run.keys.is_empty() else "Aún no tienes llaves.")
+	var card = ui.new_card("Registro")
 	var contents = ui.scroll(card)
-	var numbers = journal.keys()
-	numbers.sort()
-	numbers.reverse()
-	if numbers.is_empty():
-		ui.paragraph(contents, "Lee las notas que deja el hotel para guardar las pistas.")
-	for number in numbers:
-		var entry = journal[number]
-		ui.article(contents, entry.title, entry.body)
-	if not run.echoes_seen.is_empty():
-		for chapter in run.echoes_seen:
-			ui.menu_button(contents, "Volver a ver · " + MemoryEcho.ECHOES[chapter].title, replay_echo.bind(chapter))
-	for entry in run.archive.entries:
-		ui.article(contents, entry.title, entry.body)
-	if not run.archive.entries.is_empty() and run.archive.branch == null:
-		ui.menu_button(contents, "Investigar los testimonios", choose_archive.bind("investigate"))
-		ui.menu_button(contents, "Restaurar el circuito auxiliar", choose_archive.bind("restore"))
-	if run.archive.completed:
-		ui.article(contents, "Archivo de los ausentes", run.archive.ending)
-	var hint = Rules.get_archive_hint(run)
-	if hint != null:
-		ui.article(contents, "Pista del archivo", hint)
-	ui.menu_button(card, "Cerrar registro", _set_screen.bind("playing"))
+	var chapter: int = run.keys.size()
+	if journal.has(chapter) and run.phase == "puzzle":
+		JournalView.show_clue(contents, journal[chapter], run.doors, pinned_doors.get(chapter, ""), Rules.archive_jump_total(run), _pin_door)
+	JournalView.show_echoes(contents, run.echoes_seen, MemoryEcho.ECHOES, replay_echo)
+	JournalView.show_archive(contents, run.archive, choose_archive, replay_archive, replay_record)
+	ui.menu_button(card, "Volver", _set_screen.bind("playing"))
+
+## La ficha señala una hipótesis. La puerta aún exige cruzar físicamente y puede ser incorrecta.
+func _pin_door(door: String) -> void:
+	if screen != "journal" or run.phase != "puzzle":
+		return
+	var chapter: int = run.keys.size()
+	if not journal.has(chapter):
+		return
+	if door.is_empty():
+		pinned_doors.erase(chapter)
+	elif run.doors.any(func(candidate): return candidate.id == door):
+		pinned_doors[chapter] = door
 
 ## Guarda la decisión del archivo y reproduce la escena de esa ruta.
 func choose_archive(branch: String) -> void:
-	if Rules.choose_archive_branch(run, branch):
+	if screen == "journal" and Rules.choose_archive_branch(run, branch):
 		_collect_reserve()
-		_play_echo(5 if branch == "investigate" else 6, _stage_near_player(), "journal")
+		replay_archive()
+
+func replay_archive() -> void:
+	if screen == "journal" and run.archive.branch != null:
+		_play_echo(5 if run.archive.branch == "investigate" else 6, _stage_near_player(), "journal")
+
+## Cada hallazgo tiene su propio fragmento y puede volver a reproducirse desde su sello.
+func replay_record(slot: int) -> void:
+	if screen not in ["playing", "journal"] or not run.archive.entries.any(func(entry): return entry.slot == slot):
+		return
+	_play_echo(MemoryEcho.ARCHIVE_START + slot, _stage_near_player(), "journal")
 
 ## Muestra un recuerdo ya encontrado y restaura el registro al acabar.
 func replay_echo(chapter: int) -> void:
@@ -1006,11 +1092,10 @@ func replay_echo(chapter: int) -> void:
 ## Ofrece las dos decisiones de identidad antes de registrar el final de campaña.
 func open_ending() -> void:
 	_set_screen("ending")
-	var card = ui.new_card("Una sola etiqueta", "Hay dos fichas con tu nombre bajo el cristal del vestíbulo.")
-	for choice in ["retain", "cede"]:
-		var ending = Rules.ENDINGS[choice]
-		ui.choice(card, ending.button, ending.desc, choose_ending.bind(choice), choice == "retain")
-	ui.menu_button(card, "Volver al pasillo", _set_screen.bind("playing"))
+	var card = ui.new_card("Una sola etiqueta")
+	JournalView.choice(card, "Coserla para mí", "trial", choose_ending.bind("retain"), "Tú cruzas con el nombre.")
+	JournalView.choice(card, "Cederla al huésped", "exit", choose_ending.bind("cede"), "El otro huésped cruza con el nombre.")
+	ui.menu_button(card, "Volver", _set_screen.bind("playing"))
 
 ## Registra la elección y la dramatiza con las figuras y la etiqueta.
 func choose_ending(choice: String) -> void:
@@ -1026,9 +1111,9 @@ func _show_ending_result(choice: String) -> void:
 	_set_screen("won")
 	sound.play("key")
 	var ending = Rules.ENDINGS[choice]
-	var card = ui.new_card(ending.title, "Deversoria-Tristia")
+	var card = ui.new_card(ending.title)
 	var timer = "%02d:%02d" % [floori(elapsed / 60.0), int(elapsed) % 60]
-	ui.paragraph(card, "%s · %s XP · %s capturas · %s desvíos" % [timer, run.xp, captures, reroutes])
+	ui.paragraph(card, "%s   ·   %d capturas" % [timer, captures])
 	ui.menu_button(card, "Volver al menú", show_menu)
 
 ## Busca un encuadre transitable y prepara el agarre desde la orientación del jugador.
@@ -1090,6 +1175,7 @@ func finish_capture() -> void:
 	run = Rules.recover_run(run)
 	if hard:
 		journal.clear()
+		pinned_doors.clear()
 		elapsed = 0.0
 		reserve = 0
 		battery = 100.0
@@ -1100,7 +1186,7 @@ func finish_capture() -> void:
 	sound_caption = ""
 	rebuild("capture")
 	_set_screen("playing")
-	_say("El hotel te atrapó. Empieza una partida nueva." if hard else "Despiertas en otra ala. Conservas las llaves. Algo cambió en tu muñeca.", 5.0)
+	_say("Nueva partida" if hard else "Conservas tus llaves")
 
 ## Encola un aviso breve que caduca con el reloj de la partida.
 func _say(text: String, seconds: float = 3.6) -> void:
@@ -1112,59 +1198,45 @@ func _caption(text: String, seconds: float = 2.1) -> void:
 	sound_caption = text
 	caption_until = elapsed + seconds
 
-## Entrega al HUD la carga, objetivos, señales y avisos del estado actual.
+## Entrega iconos y acciones contextuales. La prueba presenta sus propios controles.
 func _update_hud() -> void:
-	var rank = Rules.get_progress(run)
-	var top = "%s   /   LUZ %s %d%%   /   LLAVES %d/3" % [rank.title, "ENCENDIDA" if flashlight else "APAGADA", int(ceil(battery)), run.keys.size()]
-	if reserve > 0:
-		top += "   /   RESERVA +%d" % reserve
-	if stress >= 0.42:
-		top += "   /   PÁNICO %d%%" % int(round(stress * 100.0))
-	if run.blackout:
-		top += "   /   APAGÓN"
-	var goal = "Lee la nota y encuentra la puerta de la secuencia."
-	if run.phase == "key":
-		goal = "Recupera la llave cosida en esta ala."
-	elif run.phase == "exit":
-		goal = "Encuentra la salida del vestíbulo."
-	elif journal.has(run.keys.size()):
-		goal = "Busca la puerta de la secuencia · J abre el registro."
+	if run.is_empty():
+		return
+	var chapter: int = run.keys.size()
 	var actions: Array[Dictionary] = []
-	var mode = ""
-	var hold_progress = -1.0
+	var mode: String = active_trial.id if active_trial != null else ""
+	var can_mark: bool = not yarn.active and active_trial == null
+	var can_read: bool = not target.is_empty() and flashlight
+	var target_id = str(target.get("id", "")) if can_read and target.get("kind") == "door" else ""
+	var target_kind = str(target.get("kind", ""))
+	if not target.is_empty() and can_mark:
+		actions.append({"key": "E", "action": _target_label(), "hold": false})
 	var indication = Rules.trial_signal(active_trial, trial_clock)
+	indication.gripping = hold_trial
+	var controls = {
+		"mode": mode, "parts": actions, "progress": -1.0,
+		"charge": battery, "lit": flashlight, "spares": run.spare_batteries, "keys": run.keys,
+		"reserve": reserve, "recharge_available": run.spare_batteries > 0 and battery < 99.0,
+	}
 	if yarn.active:
-		ui.sync(screen, flashlight, stress)
-		ui.render_hud(top, "Libera los nudos antes de que vuelva La Descosida", "", "", "")
-		ui.render_controls({
+		controls.merge({
 			"mode": "entangled", "sequence": yarn.sequence, "step": yarn.step,
 			"seconds": yarn.time_left, "duration": yarn.duration,
-			"charge": battery, "lit": flashlight, "spares": run.spare_batteries,
-			"keys": run.keys, "reserve": reserve, "recharge_available": run.spare_batteries > 0 and battery < 99.0,
-		})
-		ui.render_trial(null, "", {})
-		return
-	if active_trial != null:
-		mode = active_trial.id
-		match mode:
-			"knots":
-				actions.append({"key": "1–3", "action": "Repetir la secuencia", "hold": false})
-				actions.append({"key": "E", "action": "Volver a ver", "hold": false})
-			"roller":
-				actions.append({"key": "E", "action": "Tirar ahora" if indication.active else "Esperar el golpe real", "hold": false})
-			"seam":
-				actions.append({"key": "E", "action": "Abrir la costura" if indication.active else "Suelta hasta que afloje", "hold": indication.active})
-				hold_progress = active_trial.progress / active_trial.total
-		actions.append({"key": "C", "action": "Soltar", "hold": false})
-	elif not target.is_empty():
-		actions.append({"key": "E", "action": _target_label(), "hold": false})
+		}, true)
+	var diagnostics = ""
 	if prefs.diagnostics:
-		top += "   /   %d FPS · %d OBJ" % [Engine.get_frames_per_second(), get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)]
+		diagnostics = "%d FPS · %d OBJ" % [Engine.get_frames_per_second(), get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)]
+	var thread_action = "Recoger hilo" if trail_marks.knot_near(location) >= 0 else "Marcar"
+	if not flashlight and not target.is_empty() and target_kind in ["note", "archive"]:
+		target_kind = "lamp"
 	ui.sync(screen, flashlight, stress)
-	ui.render_hud(top, goal if prefs.hints else "", "", message if elapsed < message_until else "", sound_caption if prefs.captions and elapsed < caption_until else "")
-	ui.render_controls({
-		"mode": mode, "parts": actions, "progress": hold_progress,
-		"charge": battery, "lit": flashlight, "spares": run.spare_batteries,
-		"keys": run.keys, "reserve": reserve, "recharge_available": run.spare_batteries > 0 and battery < 99.0,
+	ui.render_hud("", "", "", message if elapsed < message_until and can_mark else "", sound_caption if prefs.captions and elapsed < caption_until else "")
+	ui.render_visual_hud({
+		"target_kind": target_kind, "target_id": target_id, "phase": run.phase, "wing": chapter,
+		"has_clue": journal.has(chapter), "hints": prefs.hints and can_mark,
+		"pinned_door": pinned_doors.get(chapter, "") if run.phase == "puzzle" else "",
+		"blackout": run.blackout, "stress": stress, "diagnostics": diagnostics,
+		"thread_enabled": can_mark, "thread_count": trail_marks.count(), "thread_action": thread_action,
 	})
-	ui.render_trial(active_trial, trial_feedback, indication)
+	ui.render_controls(controls)
+	ui.render_trial(active_trial, trial_feedback if elapsed < trial_feedback_until else "", indication)

@@ -73,20 +73,14 @@ const TRIALS = [
 	{
 		"id": "knots",
 		"title": "El bolsillo del tapiz",
-		"intro": "El tapiz recuerda las puntadas con las que te devolvieron la muñeca. Observa el relieve y repítelo.",
-		"hint": "Mira qué nudos sobresalen y repite el patrón con 1, 2 y 3. Pulsa E para volver a verlo.",
 	},
 	{
 		"id": "roller",
 		"title": "El rodillo de lavandería",
-		"intro": "La sábana se aferra al eje y deja un charco espeso. Hay una llave cosida a la etiqueta de tu talla.",
-		"hint": "Tira cuando golpee el motor. El rebote hueco imita su ritmo y deja la sábana bloqueada.",
 	},
 	{
 		"id": "seam",
 		"title": "La silla de zurcido",
-		"intro": "El respaldo está tibio por dentro. Entre las capas de relleno distingues una llave y algo que respira.",
-		"hint": "Abre mientras el respaldo afloja. Suelta cuando se hinche para guardar el último remate.",
 	},
 ]
 const KNOT_START = 0.33
@@ -148,7 +142,7 @@ static func _number_door(number: int) -> Dictionary:
 
 # Agrupa la solución, las placas falsas, la pista y el grabado que usará el siguiente acertijo.
 static func _puzzle(answer: int, alternatives: Array, engraving: int, title: String,
-		body: String, hint: String) -> Dictionary:
+		body: String, hint: String, strip: Array, jumps: Array) -> Dictionary:
 	var answer_door = _number_door(answer)
 	var doors = [answer_door]
 	for alternative in alternatives:
@@ -157,7 +151,7 @@ static func _puzzle(answer: int, alternatives: Array, engraving: int, title: Str
 		"answer": answer_door.id,
 		"doors": doors,
 		"engraving": str(engraving),
-		"clue": {"title": title, "body": body},
+		"clue": {"title": title, "body": body, "strip": strip, "jumps": jumps},
 		"hint": hint,
 	}
 
@@ -175,6 +169,7 @@ static func _create_puzzles(random: RandomNumberGenerator) -> Array:
 		"Nota de recepción",
 		"Los números de este pasillo siguen la misma distancia. Completa la serie y cruza la puerta con ese número.\n\n%d  ·  %d  ·  %d  ·  ___" % [start, second, third],
 		"La diferencia entre %d y %d es %d. Súmala una vez al último número." % [second, third, increment],
+		[start, second, third, "?"], ["·", "·", "·"],
 	)
 	var short_step = random.randi_range(2, 5)
 	var long_step = random.randi_range(6, 9)
@@ -186,6 +181,7 @@ static func _create_puzzles(random: RandomNumberGenerator) -> Array:
 		second_engraving, "Nota de la camarera",
 		"Empieza por el número grabado en la última llave. Avanza tres veces, alternando +%d y +%d. El primer salto es de %d. Busca el número al que llegues.\n\nLLAVE  ·  ___  ·  ___  ·  ___" % [short_step, long_step, short_step],
 		"Los tres saltos suman %d. Añade esa cantidad al número de la última llave." % [2 * short_step + long_step],
+		[first_engraving, "", "", "?"], ["+%d" % short_step, "+%d" % long_step, "+%d" % short_step],
 	)
 	var small_step = random.randi_range(2, 5)
 	var last_answer = second_engraving + 7 * small_step
@@ -194,6 +190,7 @@ static func _create_puzzles(random: RandomNumberGenerator) -> Array:
 		random.randi_range(401, 438), "Nota del conserje",
 		"Empieza por el número de la última llave. El primer salto es de +%d. Duplica la longitud del salto cada vez. El número del tercer salto está en la puerta correcta.\n\nLLAVE  ·  ___  ·  ___  ·  ___" % small_step,
 		"Suma los saltos +%d, +%d y +%d al número de la última llave." % [small_step, 2 * small_step, 4 * small_step],
+		[second_engraving, "", "", "?"], ["+%d" % small_step, "+2×%d" % small_step, "+4×%d" % small_step],
 	)
 	return [first, second_puzzle, last]
 
@@ -299,6 +296,7 @@ static func get_archive_record(run: Dictionary) -> Variant:
 		return null
 	return {
 		"id": record.id,
+		"slot": index,
 		"title": record.title,
 		"body": record.get(run.archive.branch, record.body),
 	}
@@ -342,6 +340,17 @@ static func get_archive_hint(run: Dictionary) -> Variant:
 	if not run.archive.completed or run.archive.branch != "investigate" or index >= run.puzzles.size():
 		return null
 	return run.puzzles[index].hint
+
+
+# La pista investigada muestra cuánto avanza el patrón completo en el ala actual.
+static func archive_jump_total(run: Dictionary) -> int:
+	if get_archive_hint(run) == null or run.phase != "puzzle":
+		return 0
+	var index = _wing_index(run)
+	var puzzle: Dictionary = run.puzzles[index]
+	var strip: Array = puzzle.clue.strip
+	var base: int = strip[2] if index == 0 else strip[0]
+	return int(puzzle.answer.trim_prefix("room-")) - base
 
 
 # El primer aviso de apagón cambia el recorrido. Avisos repetidos no lo vuelven a mutar.
@@ -454,14 +463,15 @@ static func roller_beat(elapsed: float = 0.0, trial: Variant = null) -> Dictiona
 			return {
 				"active": real_beat, "beat": index + 1, "cycle": cycle, "phase": phase,
 				"decoy": not real_beat, "token": cycle * rhythm.size() + index,
+				"phase_progress": (phase - start) / window,
 			}
-	return {"active": false, "beat": 0, "cycle": cycle, "phase": phase, "decoy": false, "token": -1}
+	return {"active": false, "beat": 0, "cycle": cycle, "phase": phase, "decoy": false, "token": -1, "phase_progress": 0.0}
 
 
 # La UI consume señales en lugar de reconstruir su propio temporizador.
 static func trial_signal(trial: Variant, elapsed: float) -> Dictionary:
 	if trial == null:
-		return _signal("", "wait")
+		return _signal("wait")
 	var time = maxf(0.0, elapsed) if is_finite(elapsed) else 0.0
 	match trial.id:
 		"knots":
@@ -469,25 +479,25 @@ static func trial_signal(trial: Variant, elapsed: float) -> Dictionary:
 		"roller":
 			var strike = roller_beat(time, trial)
 			if strike.active:
-				return _signal("Golpe del motor · Tira", "pull", "Tira una vez durante este golpe.", strike.token, "motor", true, "", strike.beat)
+				return _signal("pull", strike.token, "motor", true, strike.phase_progress)
 			if strike.decoy:
-				return _signal("Rebote hueco", "decoy", "Es una imitación. Sostén la sábana.", strike.token, "stitch", false, "", strike.beat)
-			return _signal("Rodillo en espera", "wait", "Escucha el siguiente golpe.")
+				return _signal("decoy", strike.token, "stitch", false, strike.phase_progress)
+			return _signal("wait")
 		"seam":
 			return _seam_signal(trial, time)
-	return _signal("", "wait")
+	return _signal("wait")
 
 
 # Los silencios entre puntadas impiden confundir dos nudos consecutivos.
 static func _knot_signal(trial: Dictionary, time: float) -> Dictionary:
 	if time < KNOT_START:
-		return _signal("Observa las puntadas", "show", "El tapiz reproducirá la firma.")
+		return _signal("show")
 	var position = (time - KNOT_START) / KNOT_SLOT
 	var index = floori(position)
 	if index >= trial.solution.size():
-		return _signal("Repite el patrón", "enter", "Puntada %d de %d" % [mini(int(trial.progress) + 1, trial.solution.size()), trial.solution.size()], -1, null, true)
+		return _signal("enter", -1, null, true)
 	var knot = str(trial.solution[index]) if fposmod(time - KNOT_START, KNOT_SLOT) < KNOT_FLASH else ""
-	return _signal("Puntada %d de %d" % [index + 1, trial.solution.size()], "show", "Nudo " + knot if not knot.is_empty() else "", index, "knot" if not knot.is_empty() else null, false, knot)
+	return _signal("show", index, "knot" if not knot.is_empty() else null, false, 0.0, knot)
 
 
 # La respiración cambia por silla, pero siempre avisa antes de cerrar el respaldo.
@@ -497,17 +507,18 @@ static func _seam_signal(trial: Dictionary, time: float) -> Dictionary:
 	var profile = int(trial.get("profile", 0))
 	var calm = (1.42 if trial.get("hard", false) else 1.64) + profile * 0.095
 	if phase < calm:
-		return _signal("El respaldo afloja", "calm", "Mantén el agarre para abrir.", cycle * 3, null, true)
+		return _signal("calm", cycle * 3, null, true, phase / calm)
 	if phase < calm + 0.51:
-		return _signal("El respaldo se hincha · Suelta", "warning", "El pulso viene después de la respiración.", cycle * 3 + 1, "breath")
-	return _signal("El respaldo se cierra", "pulse", "Espera a que vuelva a aflojar.", cycle * 3 + 2, "strain")
+		return _signal("warning", cycle * 3 + 1, "breath", false, (phase - calm) / 0.51)
+	var closing = (phase - calm - 0.51) / (SEAM_CYCLE - calm - 0.51)
+	return _signal("pulse", cycle * 3 + 2, "strain", false, closing)
 
 
 # Cada señal comparte forma para simplificar el HUD y los subtítulos.
-static func _signal(label: String, phase: String, detail: String = "", token: int = -1,
-		cue: Variant = null, active: bool = false, knot: String = "", beat: int = 0) -> Dictionary:
-	return {"label": label, "detail": detail, "phase": phase, "token": token,
-		"cue": cue, "active": active, "knot": knot, "beat": beat}
+static func _signal(phase: String, token: int = -1, cue: Variant = null, active: bool = false,
+		phase_progress: float = 0.0, knot: String = "") -> Dictionary:
+	return {"phase": phase, "token": token, "cue": cue, "active": active,
+		"knot": knot, "phase_progress": phase_progress}
 
 
 # Estandariza el resultado de cada entrada, incluidos sonido, pánico y ruido para La Descosida.
@@ -532,13 +543,11 @@ static func _advance(trial: Dictionary, amount: float) -> void:
 # La reproducción da paso a la memoria. Un error hace ruido y permite retomar el mismo nudo.
 static func _feel_knot(trial: Dictionary, action: String, elapsed: float) -> Dictionary:
 	if _knot_signal(trial, elapsed).phase == "show":
-		return _reaction(trial, false, "Espera a que termine el patrón.")
+		return _reaction(trial)
 	if action != trial.solution[int(trial.progress)]:
-		return _reaction(trial, false,
-			"El nudo falso te sopla entre los dedos. Oyes tu respiración por encima del pasillo.",
-			0.16, 6.0, "wet")
+		return _reaction(trial, false, "Nudo incorrecto", 0.16, 6.0, "wet")
 	_advance(trial, 1.0)
-	var message = "El tapiz devuelve la llave y la puntada torcida de tu muñeca." if trial.complete else "Nudo liberado. Sigue con el siguiente."
+	var message = "Llave recuperada" if trial.complete else "Nudo liberado"
 	return _reaction(trial, true, message, 0.0, 0.8, "knot")
 
 
@@ -547,15 +556,14 @@ static func _pull_sheet(trial: Dictionary, elapsed: float) -> Dictionary:
 	var beat = roller_beat(elapsed, trial)
 	var pulse: int = beat.token
 	if beat.decoy:
-		return _reaction(trial, false, "El rebote atrapa el borde. Espera el golpe grave.", 0.10, 4.6, "stitch")
+		return _reaction(trial, false, "Tirón fallido", 0.10, 4.6, "stitch")
 	if not beat.active:
-		return _reaction(trial, false,
-			"El rodillo está en silencio. El tirón resuena en el pasillo.", 0.12, 7.0, "wet")
+		return _reaction(trial, false, "Fuera de compás", 0.12, 7.0, "wet")
 	if trial.get("lastPulse", -1) == pulse:
-		return _reaction(trial, false, "La tela sigue tensa. Espera al siguiente golpe.")
+		return _reaction(trial)
 	trial.lastPulse = pulse
 	_advance(trial, 1.0)
-	var message = "Sacas la etiqueta con la llave. La prenda lleva tus iniciales." if trial.complete else "El golpe del motor cubre el tirón."
+	var message = "Llave recuperada" if trial.complete else "Tirón firme"
 	return _reaction(trial, true, message, 0.0, 0.75, "pull")
 
 
@@ -569,14 +577,14 @@ static func _open_seam(trial: Dictionary, context: Dictionary) -> Dictionary:
 	elapsed = maxf(0.0, elapsed) if is_finite(elapsed) else 0.0
 	var airflow = _seam_signal(trial, elapsed)
 	if airflow.phase == "warning":
-		return _reaction(trial, false, "Suelta antes de que la tela vuelva a apretar.")
+		return _reaction(trial)
 	if airflow.phase == "pulse":
 		if trial.get("lastSurge", -1) == airflow.token:
 			return _reaction(trial)
 		trial.lastSurge = airflow.token
 		var checkpoint = floorf(trial.progress / SEAM_CHECKPOINT) * SEAM_CHECKPOINT
 		trial.progress = maxf(checkpoint, trial.progress - 0.34)
-		return _reaction(trial, false, "El respaldo cerró la abertura hasta el último remate.", 0.14, 5.9, "strain")
+		return _reaction(trial, false, "Perdiste un tramo", 0.14, 5.9, "strain")
 	var stress: float = context.get("stress", 0.0)
 	stress = clampf(stress, 0.0, 1.0) if is_finite(stress) else 0.0
 	var previous = trial.progress
@@ -584,9 +592,9 @@ static func _open_seam(trial: Dictionary, context: Dictionary) -> Dictionary:
 	var peeled = trial.complete or floori(trial.progress / SEAM_CHECKPOINT) > floori(previous / SEAM_CHECKPOINT)
 	var message = ""
 	if trial.complete:
-		message = "La voz se apaga cuando retiras la llave."
+		message = "Llave recuperada"
 	elif peeled:
-		message = "Un remate sostiene la abertura. Puedes soltar sin perderlo."
+		message = "Remate firme"
 	return _reaction(trial, true, message, dt * 0.024, 2.4 if peeled else 0.0, "seam" if peeled else null)
 
 

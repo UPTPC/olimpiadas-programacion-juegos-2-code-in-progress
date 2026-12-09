@@ -6,37 +6,52 @@ const ECHOES = [
 	{
 		"title": "La reparación",
 		"cues": ["echo_press", "snap"],
-		"captions": ["Bajo la prensa hay una muñeca de tela.", "La prensa cose una ficha con tres puntadas.", "La segunda ficha tiene exactamente la misma firma."],
+		"captions": ["Tu muñeca.", "[Golpe de prensa]", "Dos fichas. Una firma."],
 	},
 	{
 		"title": "El testimonio",
 		"cues": ["echo_reel", "whisper"],
-		"captions": ["Dos carretes cuelgan del mismo hilo.", "El primer carrete pulsa un ritmo entrecortado.", "La segunda pista emite el mismo pulso. Ambas voces eran tuyas."],
+		"captions": ["[Giro de carretes]", "[Tu voz en la primera cinta]", "[Tu voz en la segunda cinta]"],
 	},
 	{
 		"title": "La última salida",
 		"cues": ["echo_thread", "door"],
-		"captions": ["Dos figuras esperan delante del umbral.", "Una sola etiqueta une a los dos huéspedes.", "Al abrirse la salida, el hilo arrastra una figura. La otra sigue dentro."],
+		"captions": ["Dos huéspedes.", "Una etiqueta.", "[La puerta se abre]"],
 	},
 	{
 		"title": "El nombre que conservaste",
 		"cues": ["echo_thread", "door"],
-		"captions": ["La encargada te acerca la única etiqueta.", "Te coses el nombre en la manga.", "Tu otra ficha queda detrás de la puerta."],
+		"captions": ["Tu nombre.", "[Tres puntadas]", "Él sigue dentro."],
 	},
 	{
 		"title": "El nombre que cediste",
 		"cues": ["echo_thread", "door"],
-		"captions": ["La encargada te acerca la única etiqueta.", "Le devuelves la etiqueta a la otra figura.", "La figura sale con tu nombre. La encargada vuelve a acercarse a ti."],
+		"captions": ["Tu nombre.", "[El hilo cambia de mano]", "Sale con tu nombre."],
 	},
 	{
 		"title": "Los testimonios",
 		"cues": ["echo_reel", "echo_press"],
-		"captions": ["El personal coloca dos declaraciones bajo la prensa.", "Cada declaración pasa por un carrete distinto.", "Los hilos dibujan el mismo patrón. Las pistas siguen el orden de las llaves."],
+		"captions": ["Dos declaraciones.", "[Golpe de prensa]", "El mismo patrón."],
 	},
 	{
 		"title": "El circuito auxiliar",
 		"cues": ["stitch", "cell_fit"],
-		"captions": ["El conserje deja un circuito a oscuras.", "Un hilo enlaza el rodillo con la lámpara de salida.", "El circuito recupera la carga oculta en la tela."],
+		"captions": ["[Silencio eléctrico]", "[El hilo cierra el circuito]", "[Vuelve la carga]"],
+	},
+	{
+		"title": "Libro de entrega",
+		"cues": ["echo_press", "rip"],
+		"captions": ["03:17", "[La prensa estampa el recibo]", "Firmaste dos veces."],
+	},
+	{
+		"title": "Parte de lavandería",
+		"cues": ["click", "motor"],
+		"captions": ["[Zumbido del rodillo]", "[Se corta la corriente]", "[El rodillo sigue girando]"],
+	},
+	{
+		"title": "Orden de evacuación",
+		"cues": ["stitch", "door"],
+		"captions": ["[Cruje el perchero]", "Dos firmas.", "Una salida."],
 	},
 ]
 
@@ -46,6 +61,7 @@ const UMBER = Color("#392b32")
 const WAX = Color("#db9773")
 const GREEN = Color("#749b8c")
 const CORE_COUNT = 3
+const ARCHIVE_START = 7
 const BEAT_DURATION = [1.8, 2.15, 2.65]
 
 var chapter = 0
@@ -92,10 +108,12 @@ func open(index: int, point: Vector3, viewer: Vector3, reduced: bool) -> void:
 		var seam = _box(_active, Vector3(-0.51 + stitch * 0.078, 0.593, 0.27), Vector3(0.036, 0.011, 0.016), WAX)
 		seam.rotation.y = 0.64 if stitch % 2 == 0 else -0.64
 	match chapter:
-		0: _reconstruction()
+		0, 7: _reconstruction()
 		1: _recording()
 		2, 3, 4: _departure()
 		5, 6: _archive()
+		8: _laundry_record()
+		9: _evacuation_record()
 	update_pose(0.0)
 
 ## Retira los objetos del recuerdo y limpia las referencias de animación.
@@ -139,7 +157,7 @@ func update_pose(delta: float) -> void:
 	seconds += delta
 	var grain = smoothstep(0.0, 0.75, seconds) if not disabled_motion else 1.0
 	match chapter:
-		0:
+		0, 7:
 			var press_depth = 0.0
 			if beat == 1:
 				press_depth = (smoothstep(0.03, 0.32, seconds) - smoothstep(0.43, 0.93, seconds)) if not disabled_motion else 0.0
@@ -181,6 +199,19 @@ func update_pose(delta: float) -> void:
 			_motion.shuttle.position.x = lerpf(-0.33, 0.34, grain) if beat == 1 else 0.34 if beat == 2 else -0.33
 			_motion.reveal.visible = beat == 2
 			_motion.reading.light_energy = grain * 1.85 if beat == 2 else 0.0
+		8:
+			_motion.current.light_energy = 1.4 if beat == 0 else 0.0
+			if not disabled_motion:
+				_motion.drum.rotation.x += delta * (2.1 if beat == 0 else 0.94 if beat == 1 else 3.0)
+			_motion.sheet.position.z = 0.13 + (0.22 if beat == 0 else lerpf(0.22, -0.04, grain) if beat == 1 else lerpf(-0.04, -0.13, grain))
+			_motion.signature.visible = beat == 2
+		9:
+			_motion.tag_a.visible = beat >= 1
+			_motion.tag_b.visible = beat >= 1
+			_motion.tag_a.position.x = lerpf(-0.11, -0.31, grain) if beat == 1 else -0.31
+			_motion.tag_b.position.x = lerpf(0.11, 0.31, grain) if beat == 1 else lerpf(0.31, 0.09, grain)
+			_motion.tag_b.rotation.z = 0.15 if beat == 1 else lerpf(0.15, -0.1, grain)
+			_motion.barrier.position.y = lerpf(0.0, 0.56, grain) if beat == 2 else 0.0
 
 ## Representa la reparación con una mano, una prensa y dos fichas.
 func _reconstruction() -> void:
@@ -268,6 +299,47 @@ func _archive() -> void:
 	light.light_color = Color("#edb880") if chapter == 5 else Color("#9fd4bd")
 	light.omni_range = 1.5
 	_motion.reading = light
+
+## Un tambor estampado permite ver el giro incluso después de que muere su piloto.
+func _laundry_record() -> void:
+	_box(_active, Vector3(0, 0.9, -0.20), Vector3(1.01, 0.63, 0.25), UMBER)
+	var drum = _piece(_active, Vector3(0, 0.96, -0.02))
+	var roller = CylinderMesh.new()
+	roller.top_radius = 0.145
+	roller.bottom_radius = 0.145
+	roller.height = 0.71
+	roller.radial_segments = 18
+	_mesh(drum, roller, _material(OXBLOOD), Vector3.ZERO).rotation.z = PI * 0.5
+	for offset in range(4):
+		var angle = offset * TAU / 4.0
+		var groove = _box(drum, Vector3(0.0, cos(angle) * 0.148, sin(angle) * 0.148), Vector3(0.69, 0.009, 0.016), WAX)
+		groove.rotation.x = angle
+	_motion.drum = drum
+	_motion.sheet = _box(_active, Vector3(0, 0.72, 0.16), Vector3(0.49, 0.038, 0.56), IVORY)
+	_motion.sheet.rotation.x = -0.35
+	_motion.signature = _piece(_motion.sheet, Vector3(0.15, 0.029, 0.17))
+	_motion.signature.rotation.x = -PI * 0.5
+	_tag(_motion.signature, OXBLOOD)
+	_motion.current = OmniLight3D.new()
+	_active.add_child(_motion.current)
+	_motion.current.position = Vector3(0.38, 1.13, 0.10)
+	_motion.current.light_color = Color("#acf4bf")
+	_motion.current.omni_range = 1.3
+
+## Las dos firmas salen de un abrigo. El vano solo libera una ficha.
+func _evacuation_record() -> void:
+	_box(_active, Vector3(0, 1.08, -0.23), Vector3(1.04, 0.76, 0.09), UMBER)
+	_box(_active, Vector3(0, 1.38, -0.07), Vector3(0.85, 0.028, 0.046), WAX)
+	for side in [-1.0, 1.0]:
+		_box(_active, Vector3(side * 0.19, 1.05, -0.10), Vector3(0.059, 0.62, 0.06), IVORY)
+	var coat = _wool(_active, Vector3(0, 1.01, 0.03), Vector3(0.28, 0.31, 0.071), OXBLOOD)
+	coat.rotation.z = 0.07
+	_motion.barrier = _piece(_active, Vector3.ZERO)
+	_box(_motion.barrier, Vector3(0, 1.03, -0.065), Vector3(0.30, 0.55, 0.052), OXBLOOD)
+	_motion.tag_a = _piece(_active, Vector3(-0.2, 0.95, 0.17))
+	_motion.tag_b = _piece(_active, Vector3(0.2, 0.95, 0.17))
+	_tag(_motion.tag_a, OXBLOOD)
+	_tag(_motion.tag_b, OXBLOOD)
 
 ## Construye una figura encapuchada de tela.
 func _hooded(at: Vector3, color: Color) -> Node3D:

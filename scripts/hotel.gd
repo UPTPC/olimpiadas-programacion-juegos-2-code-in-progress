@@ -4,6 +4,7 @@ extends Node3D
 
 const HEIGHT = 3.15
 const PLAN_PATH = "res://assets/plans.json"
+const HotelSignals = preload("res://scripts/hotel_signals.gd")
 const NEIGHBORS = [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]
 const WEAVE = "res://assets/textures/"
 const COLLISION_RING = [
@@ -46,6 +47,8 @@ var _battery_models: Dictionary = {}
 var _echo_model: Node3D
 var _palette: Dictionary = {}
 var _texture_variants: Dictionary = {}
+var _sign_materials: Dictionary = {}
+var _sign_mesh = QuadMesh.new()
 var _box_shapes: Dictionary = {}
 var _wall_shapes: Dictionary = {}
 var _sphere_shape = SphereMesh.new()
@@ -140,16 +143,18 @@ func build(run: Dictionary, cutaway: bool = false) -> void:
 		var ceiling = _plane(_body, "ceiling", center + Vector3.UP * HEIGHT, bounds.size, bounds.size * 0.66)
 		ceiling.rotation.x = PI
 	for index in rects.size():
-		_runner(rects[index], index, index >= plan.rooms.size())
+		_runner(rects[index], index, index >= plan.rooms.size(), wing)
 	for index in mini(records.size(), plan.exits.size()):
 		_draw_door(plan.exits[index], records[index])
-	for wall in _boundary_runs():
+	var walls = _boundary_runs()
+	for wall in walls:
 		_draw_wall(wall, wing)
 	for index in plan.lamps.size():
 		_lamp(plan.lamps[index], index)
 	_console(plan.desk, has_note, trial_id, lobby)
 	_place_archive(run, variant, wing, lobby)
 	_place_landmarks(extensions, wing, variant)
+	_wing_banner(walls, wing)
 	_traces(wing)
 	_stained_trail(wing)
 	if not cutaway:
@@ -435,7 +440,7 @@ func _boundary_runs() -> Array[Dictionary]:
 func _draw_wall(wall: Dictionary, wing: int) -> void:
 	var strip = _face(_body, wall.at, wall.normal)
 	var width = float(wall.width)
-	_hanging_wall(strip, width + 0.012)
+	_hanging_wall(strip, width + 0.012, wing)
 	_quad(strip, "lining", Vector3(0, 0.49, 0.022), Vector2(width, 0.98), Vector2(width / 1.38, 1.0))
 	_box(strip, "binding", Vector3(0, 0.075, 0.027), Vector3(width, 0.15, 0.06))
 	_box(strip, "piping", Vector3(0, 0.98, 0.035), Vector3(width, 0.075, 0.076))
@@ -455,11 +460,12 @@ func _draw_wall(wall: Dictionary, wing: int) -> void:
 
 
 ## Superpone el tejido que se abomba sobre la estructura.
-func _hanging_wall(strip: Node3D, width: float) -> void:
+func _hanging_wall(strip: Node3D, width: float, wing: int) -> void:
 	if not _wall_shapes.has(width):
 		_wall_shapes[width] = _woven_wall_mesh(width)
-	var model = _mesh(strip, "wallpaper", _wall_shapes[width], Vector3(0, HEIGHT * 0.5, 0))
-	model.material_override = _repeated("wallpaper", Vector2(width / 3.3, 1))
+	var cloth = "wallpaper-wing-%d" % wing
+	var model = _mesh(strip, cloth, _wall_shapes[width], Vector3(0, HEIGHT * 0.5, 0))
+	model.material_override = _repeated(cloth, Vector2(width / 3.3, 1))
 	model.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
@@ -539,8 +545,10 @@ func _draw_door(spec: Array, record: Dictionary) -> void:
 		_quad(door, "lining", Vector3(0, panel_y, 0.177), Vector2(width - 0.41, 0.68), Vector2.ONE)
 		_stitches(door, Vector3(-width * 0.5 + 0.22, panel_y - 0.28, 0.19), Vector3(width * 0.5 - 0.22, panel_y - 0.28, 0.19), 0.10)
 	var plate_y = 2.79 if is_exit else 1.68
-	_box(door, "ink", Vector3(0, plate_y, 0.199), Vector3(0.77 if is_exit else 0.48, 0.24, 0.044))
-	_label(door, str(record.number), Vector3(0, plate_y, 0.227), Color("#b1be85") if is_exit else Color("#e0c1a1"))
+	_box(door, "ink", Vector3(0, plate_y, 0.199), Vector3(0.85 if is_exit else 0.64, 0.27, 0.044))
+	var door_color = HotelSignals.door_color(record.id)
+	_sewn_sign(door, HotelSignals.door_texture(record.id), door_color, Vector3(-0.25 if is_exit else -0.18, plate_y, 0.227), Vector2.ONE * 0.26)
+	_label(door, str(record.number), Vector3(0.10 if is_exit else 0.075, plate_y, 0.227), door_color.lightened(0.25))
 	var handle_x = 0.21 if is_exit else width * 0.34
 	_box(door, "rust", Vector3(handle_x, 1.0, 0.166), Vector3(0.068, 0.20, 0.044))
 	_ring(door, "thread", Vector3(handle_x, 1.0, 0.218), 0.05, 0.011)
@@ -557,14 +565,14 @@ func _draw_door(spec: Array, record: Dictionary) -> void:
 
 
 ## Pone una alfombra orientada por el pasillo y sus referencias de navegación.
-func _runner(rect: Array, index: int, service: bool) -> void:
+func _runner(rect: Array, index: int, service: bool, wing: int) -> void:
 	var width = float(rect[1] - rect[0])
 	var length = float(rect[3] - rect[2])
 	var sideways = width > length
 	var run_width = 1.06 if service else 1.7 if index == 0 else 1.4
 	var run_length := maxf(width, length) - 0.36
 	var at = Vector3((rect[0] + rect[1]) * 0.5, 0.007 + index * 0.001, (rect[2] + rect[3]) * 0.5)
-	var rug = _plane(_body, "carpet", at, Vector2(run_width, run_length), Vector2(1.0, run_length / 2.55))
+	var rug = _plane(_body, "carpet-wing-%d" % wing, at, Vector2(run_width, run_length), Vector2(1.0, run_length / 2.55))
 	var rug_size := Vector2(run_length, run_width) if sideways else Vector2(run_width, run_length)
 	_carpet_sections.append(Rect2(Vector2(at.x, at.z) - rug_size * 0.5, rug_size))
 	if sideways:
@@ -581,6 +589,46 @@ func _runner(rect: Array, index: int, service: bool) -> void:
 				var right := Vector3(side * 0.22, 0.013, marker_z + 0.09)
 				route_threads.append([left, right, 0.02])
 		_batch_strands(rug, "guide_thread", route_threads)
+
+
+## Cuelga una insignia grande dentro de la vista inicial sin obstruir el paso.
+func _wing_banner(walls: Array[Dictionary], wing: int) -> void:
+	var facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var site = {}
+	var best = -INF
+	for wall: Dictionary in walls:
+		if wall.width < 1.8:
+			continue
+		var axis: Vector3 = wall.normal.cross(Vector3.UP)
+		var margin = float(wall.width) * 0.5 - 0.71
+		var shift = clampf((spawn + facing * 3.0 - wall.at).dot(axis), -margin, margin)
+		var at: Vector3 = wall.at + axis * shift
+		var inside: Vector3 = at + wall.normal * 0.19
+		var offset = inside - spawn
+		if offset.length_squared() <= 2.0 or doors.any(func(door: Dictionary) -> bool: return inside.distance_squared_to(door.position) < 2.56):
+			continue
+		var alignment = facing.dot(offset.normalized())
+		var score = alignment * 6.0 - absf(offset.length() - 3.5)
+		if score > best and clear_path(spawn, inside):
+			site = {"at": at, "normal": wall.normal}
+			best = score
+	if site.is_empty():
+		return
+	var support = _face(_body, site.at + Vector3.UP * 2.28 + site.normal * 0.125, site.normal)
+	support.name = "EstandarteDelAla"
+	_box(support, "binding", Vector3.ZERO, Vector3(1.24, 0.055, 0.074))
+	var cloth = Node3D.new()
+	support.add_child(cloth)
+	var base = "cloth-wing-%d" % wing
+	_box(cloth, base, Vector3(0, -0.54, 0), Vector3(1.06, 1.04, 0.029))
+	_box(cloth, base, Vector3(0, -1.043, 0), Vector3(0.54, 0.19, 0.027)).rotation.z = PI * 0.25
+	for side in [-1.0, 1.0]:
+		var x = side * 0.484
+		_stitches(cloth, Vector3(x, -0.065, 0.021), Vector3(x, -1.026, 0.021), 0.097)
+		_box(cloth, base, Vector3(side * 0.33, -1.00, -0.013), Vector3(0.12, 0.28, 0.024)).rotation.z = side * 0.12
+	_stitches(cloth, Vector3(-0.477, -0.096, 0.022), Vector3(0.477, -0.096, 0.022), 0.091)
+	_sewn_sign(cloth, HotelSignals.wing_texture(wing), HotelSignals.wing_color(wing), Vector3(0, -0.56, 0.026), Vector2.ONE * 0.79, 0.12)
+	_hanging.append({"node": cloth, "phase": 1.6 + wing * 0.37})
 
 
 ## Añade un cuadro textil y variaciones de deterioro.
@@ -844,9 +892,8 @@ func _console(at: Array, has_note: bool, trial_id: String, lobby: bool) -> void:
 		for offset in [-0.022, 0.0]:
 			var paper = _box(_body, "note", Vector3(x - 0.12 + offset, 0.984 + offset * 0.13, z + 0.22), Vector3(0.25, 0.018, 0.31))
 			paper.rotation.y = 0.28 + offset * 2.3
-		for line in 5:
-			var ink = _box(_body, "binding", Vector3(x - 0.12 + line * 0.008, 0.996, z + 0.13 + line * 0.035), Vector3(0.125 + line * 0.008, 0.003, 0.006))
-			ink.rotation.y = 0.28
+		var mark = _sewn_sign(_body, HotelSignals.object_texture("note"), Color("#664650"), Vector3(x - 0.12, 1.001, z + 0.22), Vector2.ONE * 0.18, 0.03)
+		mark.rotation = Vector3(-PI * 0.5, 0.28, 0.0)
 	if lobby:
 		_box(_body, "ink", Vector3(x - 0.06, 0.994, z), Vector3(0.37, 0.045, 0.36))
 		_box(_body, "note", Vector3(x - 0.085, 1.025, z), Vector3(0.285, 0.022, 0.30))
@@ -978,8 +1025,8 @@ func _place_archive(run: Dictionary, variant: int, wing: int, lobby: bool) -> vo
 	_folder.rotation.y = variant * 0.71
 	_box(_folder, "swatch", Vector3(0, 0.034, 0), Vector3(0.32, 0.049, 0.43))
 	_box(_folder, "note", Vector3(-0.018, 0.061, -0.022), Vector3(0.25, 0.014, 0.31))
-	for index in 4:
-		_box(_folder, "binding", Vector3(-0.025, 0.069, -0.11 + index * 0.038), Vector3(0.14 + 0.009 * index, 0.003, 0.006))
+	var archive_symbol = _sewn_sign(_folder, HotelSignals.object_texture("archive"), Color("#615362"), Vector3(-0.018, 0.071, -0.022), Vector2.ONE * 0.18, 0.03)
+	archive_symbol.rotation.x = -PI * 0.5
 	var entries: Array = run.get("archive", {}).get("entries", [])
 	var ids = ["registro-de-turno", "parte-del-apagon", "orden-de-evacuacion"]
 	var archive_wing = wing + int(run.get("phase", "") == "key")
@@ -1000,7 +1047,7 @@ func _place_landmarks(extensions: Array, wing: int, variant: int) -> void:
 		var box := _face(_body, spot - battery_site.facing * 0.36, battery_site.facing)
 		box.name = "BateriaDeTela"
 		_box(box, "ink", Vector3(0, 0.68, 0), Vector3(0.78, 0.66, 0.16))
-		_box(box, "guide_thread", Vector3(0, 0.67, 0.086), Vector3(0.68, 0.28, 0.07))
+		_box(box, "guide_thread", Vector3(0, 0.66, 0.086), Vector3(0.68, 0.25, 0.07))
 		_box(box, "swatch", Vector3(0, 0.50, 0.119), Vector3(0.65, 0.073, 0.23))
 		var battery_case := _face(box, Vector3(0.09, 0.65, 0.185), Vector3.BACK)
 		battery_case.rotation.z = -0.18
@@ -1011,7 +1058,8 @@ func _place_landmarks(extensions: Array, wing: int, variant: int) -> void:
 		_box(battery_case, "ink", Vector3(0.053, 0, 0.074), Vector3(0.047, 0.014, 0.017))
 		_box(battery_case, "ink", Vector3(0.053, 0, 0.075), Vector3(0.015, 0.048, 0.017))
 		_stitches(box, Vector3(-0.31, 0.54, 0.142), Vector3(0.31, 0.54, 0.142), 0.09)
-		_label(box, "BATERÍA", Vector3(0, 0.90, 0.092), Color("#dfc595"))
+		_sewn_sign(battery_case, HotelSignals.object_texture("battery"), HotelSignals.object_color("battery"),
+			Vector3(-0.125, 0.246, -0.09), Vector2.ONE * 0.29)
 		_battery_models[id] = battery_case
 		battery_spots.append({"id": id, "position": spot})
 		forbidden.append(spot)
@@ -1035,7 +1083,9 @@ func _place_landmarks(extensions: Array, wing: int, variant: int) -> void:
 			[Vector3(0.16, 1.03, 0.15), Vector3(0.29, 0.83, 0.17), 0.016],
 		]
 		_batch_strands(_echo_model, "fresh_thread", lead)
-		_label(_echo_model, "ECO", Vector3(0, 1.35, 0.12), Color("#4a2732"))
+		_box(_echo_model, "ink", Vector3(0, 1.37, 0.115), Vector3(0.36, 0.19, 0.022))
+		_sewn_sign(_echo_model, HotelSignals.object_texture("echo"), HotelSignals.object_color("echo"),
+			Vector3(0, 1.37, 0.127), Vector2.ONE * 0.285)
 
 
 ## Busca un punto de pared alcanzable con espacio para la interacción.
@@ -1147,6 +1197,13 @@ func _make_palette() -> void:
 	_palette.lining = _material("lining", Color("#d7a6aa"), 0.85)
 	_palette.tile = _material("tile", Color.WHITE, 0.65)
 	_palette.carpet = _material("carpet", Color.WHITE, 0.93)
+	var wall_tints = [Color("#ebc1a0"), Color("#e3aebe"), Color("#9ac9c1"), Color("#c4d1a5")]
+	var carpet_tints = [Color("#e4bf91"), Color("#dba3ba"), Color("#82b9ae"), Color("#c2cf94")]
+	var cloth_tints = [Color("#85674e"), Color("#85516c"), Color("#446960"), Color("#596b3f")]
+	for wing in 4:
+		_palette["wallpaper-wing-%d" % wing] = _material("wallpaper", wall_tints[wing], 0.91)
+		_palette["carpet-wing-%d" % wing] = _material("carpet", carpet_tints[wing], 0.93)
+		_palette["cloth-wing-%d" % wing] = _material("lining", cloth_tints[wing], 0.90)
 	_palette.ceiling = _material("ceiling", Color("#a69eac"), 0.86)
 	_palette.binding = _material("binding", Color("#614250"), 0.93)
 	_palette.piping = _material("piping", Color("#9d7270"), 0.86)
@@ -1337,6 +1394,33 @@ func _ring(parent: Node3D, color: String, at: Vector3, radius: float, thickness:
 	var ring = _mesh(parent, color, shape, at)
 	ring.rotation.x = PI * 0.5
 	return ring
+
+
+## Reutiliza el mismo pictograma del HUD como bordado con una emisión tenue
+## que refleja el punto de atención sin lanzar luz sobre el hotel.
+func _sewn_sign(parent: Node3D, texture: Texture2D, tint: Color, at: Vector3,
+		size: Vector2, glow: float = 0.17) -> MeshInstance3D:
+	var material_key = "%d:%s:%.2f" % [texture.get_instance_id(), tint.to_html(), glow]
+	if not _sign_materials.has(material_key):
+		var cloth = StandardMaterial3D.new()
+		cloth.albedo_texture = texture
+		cloth.albedo_color = tint.darkened(0.2)
+		cloth.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		cloth.alpha_scissor_threshold = 0.38
+		cloth.roughness = 0.95
+		cloth.metallic_specular = 0.12
+		cloth.emission_enabled = true
+		cloth.emission = tint
+		cloth.emission_energy_multiplier = glow
+		_sign_materials[material_key] = cloth
+	var sign = MeshInstance3D.new()
+	sign.mesh = _sign_mesh
+	sign.material_override = _sign_materials[material_key]
+	sign.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sign.position = at
+	sign.scale = Vector3(size.x, size.y, 1.0)
+	parent.add_child(sign)
+	return sign
 
 
 ## Añade texto tridimensional a una puerta o indicador.

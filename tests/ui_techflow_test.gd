@@ -5,6 +5,7 @@ const INTERFACE = preload("res://scripts/ui.gd")
 
 class GameStub extends Node:
 	var inputs: Array[String] = []
+	var marks = 0
 
 	func toggle_lamp() -> void: pass
 	func use_battery() -> void: pass
@@ -18,6 +19,7 @@ class GameStub extends Node:
 	func trial_action(_key: String) -> void: pass
 	func recall_trial() -> void: pass
 	func leave_trial() -> void: pass
+	func toggle_trail_knot() -> void: marks += 1
 
 	func touch_enabled() -> bool:
 		return true
@@ -51,6 +53,10 @@ func _test() -> void:
 	ui._show_extras()
 	_expect(_has_text(ui.overlay, "1216546976"), "Extras muestra el identificador indicado")
 	_expect(_has_text(ui.overlay, "techflowofficial.vercel.app ↗"), "Extras muestra la dirección del estudio")
+	await process_frame
+	await process_frame
+	var identifier = ui.overlay.find_child("IdentificadorBinance", true, false)
+	_expect(identifier is Label and identifier.get_line_count() == 1 and identifier.size.x >= identifier.get_combined_minimum_size().x, "Extras conserva el identificador completo en una línea")
 	_expect(ui.close_controls(), "Se puede volver desde Extras a la portada")
 
 	ui.sync("playing", true, 0.0)
@@ -66,12 +72,46 @@ func _test() -> void:
 	ui.render_controls({"mode": ""})
 	_expect(not ui._tangle_panel.visible, "La tarjeta cierra cuando se libera el movimiento")
 
-	var trial = {"id": "knots", "title": "Prueba de puntadas", "hint": "Observa el patrón.", "progress": 0.0, "total": 1.0}
+	var trial = {"id": "knots", "progress": 0.0, "total": 5.0}
 	ui.trial_buttons(trial)
-	ui.render_trial(trial, "", {"phase": "show", "label": "Puntada 1", "detail": "Mira", "knot": "3"})
+	ui.render_trial(trial, "", {"phase": "show", "token": 2, "knot": "3"})
 	_expect(ui.trial_mark.text == "3" and ui._trial_recall.disabled, "La pulsación visible no se mezcla con la repetición")
-	ui.render_trial(trial, "", {"phase": "enter", "label": "Repite la secuencia", "detail": "", "knot": ""})
+	_expect(ui._trial_visual._step == 2 and ui._trial_inputs[0].disabled, "Se muestra la puntada actual y se reserva la entrada táctil hasta el final del patrón")
+	ui.render_trial(trial, "", {"phase": "enter"})
 	_expect(not ui.trial_mark.visible and not ui._trial_recall.disabled, "La puntada se retira y se permite repetir")
+	_expect(not ui._trial_inputs[0].disabled, "Los nudos se pueden tocar después de ver el patrón")
+	trial = {"id": "roller", "progress": 0.0, "total": 4.0}
+	ui.trial_buttons(trial)
+	ui.render_trial(trial, "", {"phase": "decoy", "token": 0})
+	_expect(ui._trial_visual._phase == "decoy" and ui.trial_pulse.text == "Rebote · espera", "El rebote del rodillo tiene una señal diferenciada")
+	ui.render_trial(trial, "", {"phase": "pull", "token": 1, "phase_progress": 0.33})
+	_expect(ui.trial_pulse.text == "Tira" and is_equal_approx(ui._trial_visual._phase_progress, 0.33), "El anillo del golpe real usa el tiempo restante de la jugada")
+	trial.lastPulse = 1
+	trial.progress = 1.0
+	ui.render_trial(trial, "Tirón firme", {"phase": "pull", "token": 1})
+	_expect(ui._trial_visual._phase == "used" and ui._trial_visual._done == 1.0, "Un golpe aprovechado deja de pedir un tirón")
+	trial = {"id": "seam", "progress": 1.14, "total": 3.36}
+	ui.trial_buttons(trial)
+	ui.render_trial(trial, "Remate firme", {"phase": "calm", "gripping": true})
+	_expect(ui._trial_visual._gripping and ui.trial_pulse.text == "Abriendo", "La costura muestra el agarre y su remate acumulado")
+	ui.render_trial(trial, "", {"phase": "warning", "phase_progress": 0.6})
+	_expect(not ui._trial_visual._gripping and ui.trial_pulse.text == "Suelta", "La costura indica que hay que soltar antes del cierre")
+	ui.trial_buttons(null)
+	ui.render_trial(null, "", {})
+
+	ui.sync("playing", false, 0.0)
+	ui.render_visual_hud({"phase": "puzzle", "has_clue": true, "target_kind": "door", "target_id": "room-131",
+		"pinned_door": "room-131", "thread_enabled": true, "thread_count": 2})
+	ui.render_controls({"action": "Puerta 131", "key": "E", "charge": 64.0, "spares": 1, "keys": ["215"]})
+	await process_frame
+	await process_frame
+	_expect(ui.shade.visible and ui.objective.get_visible_line_count() == 1 and ui.objective.text == "Elige la puerta", "El objetivo permanece legible a oscuras")
+	_expect(ui.pin_number.text == "131" and ui.touch_main_action.icon == ui.pin_icon.texture, "La puerta marcada y la acción muestran el mismo glifo")
+	_expect(ui.equipment.charge == 64 and ui.equipment.spares == 1 and ui.equipment.keys.size() == 1, "El equipo muestra la carga, las pilas y las llaves")
+	_expect(ui.touch_thread.is_visible_in_tree() and ui.thread_count.text == "2/3", "Los controles táctiles muestran la acción de hilo")
+	ui.touch_thread.pressed.emit()
+	_expect(game.marks == 1, "El botón táctil ejecuta la acción de hilo")
+
 	ui.set_reduced_motion(true)
 	ui.sync("intro", false, 0.0)
 	ui.play_studio_intro(_advance)
