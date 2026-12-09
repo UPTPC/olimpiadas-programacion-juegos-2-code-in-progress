@@ -442,3 +442,135 @@ func hear(origin: Vector3, kind: String, strength: float = 1.0) -> bool:
 	return true
 
 # Estima sentido y ritmo únicamente a partir de pasos consecutivos.
+func _follow_steps(point: Vector3) -> void:
+	var track = {"point": point, "time": clock, "direction": Vector3.ZERO, "evidence": 0, "pace": 0.0}
+	if not _steps.is_empty():
+		var gap: float = clock - _steps.time
+		var difference: Vector3 = point - _steps.point
+		var distance = difference.length()
+		if gap >= 0.17 and gap <= 1.1 and distance >= 0.36 and distance / gap <= 5.1:
+			var direction = difference / distance
+			track.direction = direction
+			track.evidence = mini(4, _steps.evidence + 1) if direction.dot(_steps.direction) >= 0.62 else 1
+			track.pace = distance / gap
+	_steps = track
+
+# Proyecta el rastro hacia un ancla transitable, sin atravesar el tabique.
+func _intercept() -> Variant:
+	var track: Dictionary = _sound.track
+	if track.get("evidence", 0) < 2:
+		return null
+	var point: Vector3 = _sound.point
+	var direction: Vector3 = track.direction
+	var lead = minf(3.15 if _hard else 2.9, 0.55 + track.pace * 0.63)
+	var distance = position.distance_to(point)
+	var choice: Variant = null
+	var best = INF
+	for candidate in _anchors:
+		var displacement = candidate - point
+		var forward = displacement.dot(direction)
+		var sideways = absf(displacement.cross(direction).y)
+		var travel = position.distance_to(candidate)
+		if forward < 0.75 or displacement.length_squared() > 16.0 or sideways > 1.08 or travel > distance + 2.2:
+			continue
+		var score = absf(forward - lead) + sideways * 1.22 + travel * 0.18
+		if score < best and _hotel.clear_path(point, candidate, 0.26):
+			choice = candidate
+			best = score
+	return choice
+
+# Prefiere sectores próximos que la criatura aún no haya registrado.
+func _sweep_waypoint() -> Variant:
+	var center: Vector3 = _sweep.center
+	var direction: Vector3 = _sweep.direction
+	var radius = 3.2 + _progress * 0.22
+	var choice: Variant = null
+	var best = INF
+	for candidate in _anchors:
+		var from_center = candidate.distance_to(center)
+		var from_creature = candidate.distance_to(position)
+		if from_center > radius or from_creature < ARRIVAL + 0.2 or _sweep.visited.has(candidate):
+			continue
+		var recent = _checked.get(_region(candidate), 0.0) > clock
+		var score = from_creature * 0.60 + from_center * 0.24 - (candidate - center).dot(direction) * 0.78
+		if recent:
+			score += 5.1
+		if score < best:
+			best = score
+			choice = candidate
+	return choice
+
+func _region(point: Vector3) -> Vector2i:
+	return Vector2i(floori(point.x / 1.35), floori(point.z / 1.35))
+
+func _mark_checked(point: Vector3) -> void:
+	_checked[_region(point)] = clock + SEARCH_MEMORY
+
+# Elige entre acercarse a un ruido, registrar su entorno y reanudar patrulla.
+func _select_goal(light_on: bool) -> Variant:
+	if not _sound.is_empty():
+		var distance = position.distance_to(_sound.point)
+		if clock < _sound.expires and distance > ARRIVAL:
+			mode = _sound.state
+			var since_gaze = clock - _watched_at
+			var close = distance > 1.5 and distance < 6.0
+			if clock < _sound.get("listen_until", 0.0) or (_distracted and close and since_gaze < (0.22 if _hard else 0.34)):
+				tactic = "listen"
+				return null
+			if since_gaze > 1.65:
+				_distracted = false
+			if close and mode == "inspect" and (not light_on or _distracted):
+				tactic = "stalk"
+				return _sound.point
+			if clock - _sound.time < 1.25:
+				if not _sound.has("prediction"):
+					_sound.prediction = _intercept()
+				if _sound.prediction != null and position.distance_to(_sound.prediction) > ARRIVAL:
+					tactic = "intercept"
+					return _sound.prediction
+			return _sound.point
+		var began = minf(clock, _sound.expires)
+		var directional: bool = _sound.track.get("evidence", 0) >= 2
+		var center: Vector3 = _sound.point
+		if distance <= ARRIVAL:
+			_mark_checked(center)
+		_sweep = {"center": center, "direction": _sound.track.get("direction", Vector3.ZERO) if directional else _flat(center - position).normalized(),
+			"expires": began + (4.45 if _hard else 3.5) + (0.65 if directional else 0.0),
+			"goal": null, "visited": [center] if distance <= ARRIVAL else [], "retry": began + 0.32}
+		_sound.clear()
+	if not _sweep.is_empty() and clock < _sweep.expires:
+		mode = "search"
+		if _sweep.goal != null and position.distance_to(_sweep.goal) < ARRIVAL:
+			_sweep.visited.append(_sweep.goal)
+			_mark_checked(_sweep.goal)
+			_sweep.goal = null
+			_sweep.retry = clock + 0.32
+		if _sweep.goal == null and clock >= _sweep.retry:
+			_sweep.goal = _sweep_waypoint()
+			_sweep.retry = clock + 0.45
+		tactic = "listen" if _sweep.goal == null else "sweep"
+		return _sweep.goal
+	_sweep.clear()
+	mode = "patrol"
+	if _patrol_goal == null or position.distance_to(_patrol_goal) < ARRIVAL:
+		if _patrol_goal != null:
+			_patrol_recent.append(_patrol_goal)
+			if _patrol_recent.size() > 4:
+				_patrol_recent.pop_front()
+		var best = -INF
+		_patrol_goal = null
+		for candidate in _anchors:
+			var distance = position.distance_squared_to(candidate)
+			if distance >= 1.0 and distance <= 81.0:
+				var score = _random.randf() * 4.0 + distance * 0.025
+				if _checked.get(_region(candidate), 0.0) > clock:
+					score -= 3.0
+				if _patrol_recent.has(candidate):
+					score -= 6.0
+				if score > best:
+					_patrol_goal = candidate
+					best = score
+	return _patrol_goal
+
+# Sin contexto se conserva la simulación aislada de oído y las pruebas del
+# componente. La partida añade cámara, detección de espalda y ataques.
