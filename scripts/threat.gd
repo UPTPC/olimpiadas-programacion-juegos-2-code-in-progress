@@ -807,3 +807,199 @@ func _rag(parent: Node3D, surface: Material, offset: Vector3, length: float, wid
 	return _mesh(parent, cloth.commit(), surface, offset, Vector3.ONE)
 
 # Compone el cuerpo con brazos, máscara, mandíbula y un tercer brazo de arrastre.
+func _build_creature() -> void:
+	_build_weave()
+	_sphere = SphereMesh.new()
+	_sphere.radius = 1.0
+	_sphere.height = 2.0
+	_sphere.radial_segments = 18
+	_sphere.rings = 10
+	_segment = CylinderMesh.new()
+	_segment.top_radius = 0.38
+	_segment.bottom_radius = 0.5
+	_segment.height = 1.0
+	_segment.radial_segments = 9
+	_fiber = CylinderMesh.new()
+	_fiber.top_radius = 0.28
+	_fiber.bottom_radius = 0.57
+	_fiber.height = 1.0
+	_fiber.radial_segments = 4
+	var uniform = _surface("#383732")
+	var fray = _surface("#5d1c29")
+	var wraps = _surface("#75664e")
+	var skin = _surface("#695653")
+	var mask = _surface("#aa9985")
+	var hollow = _surface("#0d080d")
+	var seam = _surface("#36272d")
+	var enamel = _surface("#af9671")
+	var scar = _surface("#63162a", 0.44)
+	var wet = _surface("#42101b", 0.25)
+	var thread = _surface("#955457")
+	var backing = _surface("#570e21", 0.73)
+	backing.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var felt = _surface("#77413b")
+	felt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_body = _joint(self, Vector3.ZERO, "Cuerpo")
+	_oval(_body, uniform, Vector3(0.0, 1.52, -0.025), Vector3(0.24, 0.39, 0.15), true).rotation.z = -0.08
+	_oval(_body, uniform, Vector3(0.03, 1.22, -0.035), Vector3(0.20, 0.17, 0.15))
+	for side in [-1.0, 1.0]:
+		_span(_body, fray, Vector3(side * 0.17, 1.82, 0.078), Vector3(side * 0.05, 1.61, 0.122), 0.062, 0.026)
+		_span(_body, seam, Vector3(side * 0.05, 1.61, 0.127), Vector3(side * 0.03, 1.25, 0.091), 0.028)
+		_span(_body, uniform, Vector3(side * 0.13, 1.36, -0.08), Vector3(side * 0.15, 1.06 + side * 0.07, -0.11), 0.19, 0.095)
+		_frays(_body, Vector3(side * 0.13, 1.08 + side * 0.05, -0.068), side, 0.10, thread)
+		_scar(_body, Vector3(side * 0.05, 1.27, 0.117), 0.41, 11, side * 0.25, 0.022, wraps)
+		_arms.append(_make_arm(side, uniform, fray, wraps, skin, thread))
+		_legs.append(_make_leg(side, uniform, wraps, hollow))
+	_gut = _joint(_body, Vector3(-0.094, 1.46, 0.112))
+	_oval(_gut, wet, Vector3.ZERO, Vector3(0.115, 0.24, 0.053)).rotation.z = -0.33
+	_oval(_gut, hollow, Vector3(-0.013, 0.016, 0.038), Vector3(0.087, 0.194, 0.044)).rotation.z = -0.29
+	for index in range(5):
+		var band = _oval(_gut, backing if index % 2 else scar, Vector3(0.011 - index * 0.017, 0.15 - index * 0.062, 0.076), Vector3(0.067 + index * 0.003, 0.013, 0.024))
+		band.rotation.z = -0.13 - index * 0.08
+	_scar(_gut, Vector3(-0.045, -0.17, 0.071), 0.31, 10, 0.39, 0.061, thread)
+	_scar(_gut, Vector3(0.038, -0.13, 0.067), 0.27, 8, 0.28, 0.029, wraps)
+	_frays(_gut, Vector3(-0.085, 0.18, 0.08), -1.0, 0.14, thread)
+	_loose_hem = _joint(_body, Vector3(-0.10, 1.39, 0.175))
+	_rag(_loose_hem, backing, Vector3(-0.04, 0.0, 0), 0.49, 0.055, -1.0).rotation.z = -0.39
+	_rag(_loose_hem, felt, Vector3(0.07, -0.028, 0.002), 0.34, 0.048, 1.0).rotation.z = 0.39
+	_frays(_loose_hem, Vector3(-0.10, -0.39, 0.0), -1.0, 0.09, wraps)
+	var tag = BoxMesh.new()
+	tag.size = Vector3(0.094, 0.049, 0.008)
+	var badge = _mesh(_body, tag, wraps, Vector3(0.129, 1.655, 0.115), Vector3.ONE)
+	badge.rotation.z = -0.18
+	_scar(badge, Vector3(0, -0.013, 0.006), 0.025, 2, 0.0, 0.03, seam)
+	_span(_body, skin, Vector3(-0.015, 1.8, -0.01), Vector3(0.02, 2.06, 0.04), 0.145, 0.13)
+	_span(_body, wraps, Vector3(-0.01, 1.85, 0.003), Vector3(0.012, 1.95, 0.024), 0.158, 0.138)
+	_head = _joint(_body, Vector3(0.019, 2.15, 0.035), "Máscara")
+	_oval(_head, uniform, Vector3(0.0, 0.055, -0.031), Vector3(0.149, 0.232, 0.133), true).rotation.z = -0.09
+	_oval(_head, mask, Vector3(-0.019, 0.057, 0.065), Vector3(0.132, 0.177, 0.081)).rotation.z = -0.11
+	_oval(_head, fray, Vector3(0.091, 0.133, 0.055), Vector3(0.080, 0.149, 0.091)).rotation.z = 0.30
+	_oval(_head, wraps, Vector3(-0.015, 0.176, 0.028), Vector3(0.111, 0.086, 0.103))
+	_oval(_head, scar, Vector3(-0.060, 0.061, 0.135), Vector3(0.065, 0.050, 0.030)).rotation.z = -0.56
+	_oval(_head, hollow, Vector3(-0.057, 0.065, 0.155), Vector3(0.056, 0.028, 0.018)).rotation.z = -0.43
+	_eye = _joint(_head, Vector3(-0.057, 0.065, 0.166))
+	_oval(_eye, _surface("#281a1d", 0.19), Vector3.ZERO, Vector3(0.023, 0.021, 0.011))
+	_oval(_eye, _surface("#91744f", 0.29), Vector3(0.004, 0.001, 0.009), Vector3(0.006, 0.009, 0.003))
+	_oval(_head, wet, Vector3(-0.101, 0.016, 0.15), Vector3(0.032, 0.054, 0.016)).rotation.z = -0.39
+	_oval(_head, scar, Vector3(-0.067, -0.026, 0.154), Vector3(0.045, 0.015, 0.018)).rotation.z = 0.54
+	_oval(_head, hollow, Vector3(0.048, 0.039, 0.146), Vector3(0.046, 0.012, 0.018)).rotation.z = -0.46
+	_oval(_head, scar, Vector3(0.074, -0.019, 0.141), Vector3(0.042, 0.07, 0.021)).rotation.z = -0.36
+	_scar(_head, Vector3(0.05, 0.022, 0.157), 0.053, 3, -0.42, 0.024, enamel)
+	_scar(_head, Vector3(0.101, -0.06, 0.119), 0.213, 7, 0.07, 0.015, wraps)
+	_frays(_head, Vector3(-0.143, 0.079, 0.051), -1.0, 0.088, thread)
+	_frays(_head, Vector3(0.134, 0.151, 0.063), 1.0, 0.074, thread)
+	_rag(_head, backing, Vector3(0.10, 0.043, 0.152), 0.18, 0.018, 1.0).rotation.z = 0.2
+	_rag(_head, felt, Vector3(-0.108, -0.003, 0.155), 0.13, 0.016, -1.0).rotation.z = -0.44
+	_build_jaw(uniform, skin, scar, hollow, enamel, wraps, wet)
+	_spare_arm = _joint(_body, Vector3(-0.16, 1.41, 0.04), "Brazo de arrastre")
+	_oval(_spare_arm, scar, Vector3(0, -0.022, 0), Vector3(0.071, 0.086, 0.056))
+	_span(_spare_arm, wet, Vector3.ZERO, Vector3(-0.16, -0.62, 0.16), 0.151, 0.121)
+	_spare_elbow = _joint(_spare_arm, Vector3(-0.155, -0.61, 0.155))
+	_oval(_spare_elbow, skin, Vector3.ZERO, Vector3(0.06, 0.069, 0.057))
+	_span(_spare_elbow, skin, Vector3.ZERO, Vector3(0.08, -0.55, 0.21), 0.112, 0.091)
+	_spare_palm = _joint(_spare_elbow, Vector3(0.08, -0.55, 0.21))
+	_oval(_spare_palm, skin, Vector3(0, -0.035, 0.032), Vector3(0.067, 0.06, 0.081))
+	for index in range(5):
+		var x = (index - 2.0) * 0.024
+		var reach = 0.13 + (index % 3) * 0.023
+		_span(_spare_palm, wet, Vector3(x, -0.04, 0.07), Vector3(x * 1.62, -0.08, reach), 0.019)
+		_span(_spare_palm, wraps, Vector3(x * 1.62, -0.08, reach), Vector3(x * 1.82, -0.112, reach + 0.026), 0.013)
+	_frays(_spare_palm, Vector3(-0.047, -0.028, 0.03), -1.0, 0.16, wet)
+	_reset_pose()
+
+func _build_jaw(uniform: Material, skin: Material, scar: Material, hollow: Material, enamel: Material, wraps: Material, wet: Material) -> void:
+	_mouth = _oval(_head, hollow, Vector3(0, -0.101, 0.148), Vector3(0.111, 0.028, 0.047))
+	_oval(_head, scar, Vector3(0, -0.063, 0.149), Vector3(0.113, 0.024, 0.042))
+	_jaw = _joint(_head, Vector3(0, -0.079, 0.011), "Mandíbula")
+	_oval(_jaw, uniform, Vector3(0, -0.080, 0.090), Vector3(0.132, 0.104, 0.087))
+	_oval(_jaw, skin, Vector3(0, -0.061, 0.122), Vector3(0.111, 0.056, 0.066))
+	_oval(_jaw, scar, Vector3(0, -0.033, 0.139), Vector3(0.099, 0.018, 0.046))
+	_oval(_jaw, wet, Vector3(-0.04, -0.025, 0.121), Vector3(0.048, 0.026, 0.063)).rotation.y = -0.35
+	_oval(_jaw, scar, Vector3(0.032, -0.061, 0.174), Vector3(0.047, 0.017, 0.014)).rotation.z = -0.26
+	var upper: Array = []
+	var lower: Array = []
+	for index in range(12):
+		var x = (index - 5.5) * 0.0176
+		var ridge = 0.187 - absf(x) * 0.40
+		var sway = (index % 4 - 1.5) * 0.004
+		var length = 0.023 + (index * 7 % 5) * 0.01
+		var gum = -0.065 - x * 0.18
+		upper.append([Vector3(x, gum - length, ridge + 0.009), Vector3(x - sway, gum, ridge)])
+		lower.append([Vector3(x * 0.95, -0.017 + length * 0.34, ridge - 0.011), Vector3(x + sway, -0.039, ridge - 0.021)])
+	_strands(_head, enamel, upper, 0.021)
+	_strands(_jaw, wraps, lower, 0.018)
+	_frays(_jaw, Vector3(-0.112, -0.025, 0.089), -1.0, 0.073, wet)
+	_frays(_jaw, Vector3(0.113, -0.038, 0.087), 1.0, 0.063, wet)
+	var links: Array = []
+	for index in range(9):
+		links.append([Vector3(index * 0.02, -0.07, 0.158), Vector3(index * 0.02, -0.12, 0.15)])
+	_mouth_threads = _strands(_head, wet, links, 0.006).multimesh
+	_mouth_threads.custom_aabb = AABB(Vector3(-0.15, -0.29, -0.09), Vector3(0.3, 0.29, 0.34))
+	_bite = _joint(_head, Vector3(0, -0.124, 0.171))
+
+func _make_arm(side: float, uniform: Material, fray: Material, wraps: Material, skin: Material, thread: Material) -> Dictionary:
+	var shoulder = _joint(_body, Vector3(side * 0.208, 1.9 if side < 0.0 else 1.73, -0.006))
+	_oval(shoulder, uniform, Vector3(0, -0.026, 0), Vector3(0.096, 0.114, 0.09))
+	_span(shoulder, uniform, Vector3.ZERO, Vector3(0, -0.478, 0), 0.158, 0.142)
+	var elbow = _joint(shoulder, Vector3(0, -0.476, 0))
+	_oval(elbow, fray, Vector3.ZERO, Vector3(0.059, 0.065, 0.054))
+	_span(elbow, uniform, Vector3.ZERO, Vector3(0, -0.422, 0), 0.116, 0.106)
+	_span(elbow, wraps, Vector3(0, -0.351, 0), Vector3(0, -0.445, 0), 0.099, 0.092)
+	_oval(elbow, skin, Vector3(0, -0.475, 0.007), Vector3(0.046, 0.06, 0.033))
+	_oval(elbow, fray, Vector3(side * 0.029, -0.44, 0.027), Vector3(0.029, 0.08, 0.019)).rotation.z = side * 0.2
+	_scar(elbow, Vector3(0, -0.30, 0.037), 0.167, 6, 0.08, 0.028, wraps)
+	_frays(elbow, Vector3(side * 0.048, -0.37, 0.015), side, 0.058, thread)
+	var fingers: Array[Node3D] = []
+	for index in range(4):
+		var x = (index - 1.5) * 0.020
+		var length: float = [0.109, 0.155, 0.145, 0.113][index] * (1.12 if side < 0.0 else 1.0)
+		var first = _joint(elbow, Vector3(x, -0.5, 0.013))
+		var hinge = Vector3(x * 0.38, -length * 0.62, 0.013)
+		_span(first, skin, Vector3.ZERO, hinge, 0.020)
+		var last = _joint(first, hinge)
+		_span(last, wraps, Vector3.ZERO, Vector3(x * 0.08, -length * 0.54, 0.025), 0.016)
+		fingers.append(first)
+		fingers.append(last)
+	var thumb = _joint(elbow, Vector3(-side * 0.037, -0.45, 0.014))
+	_span(thumb, skin, Vector3.ZERO, Vector3(-side * 0.026, -0.067, 0.029), 0.024)
+	return {"shoulder": shoulder, "elbow": elbow, "grip": _joint(elbow, Vector3(0, -0.49, 0.056)), "fingers": fingers, "thumb": thumb}
+
+func _hand_pose(arm: Dictionary, curl: float, spread: float, side: float) -> void:
+	for index in range(0, arm.fingers.size(), 2):
+		var finger_offset = (index / 2.0 - 1.5) / 1.5
+		arm.fingers[index].rotation = Vector3(-curl * (0.88 + finger_offset * side * 0.10), 0.0, finger_offset * spread)
+		arm.fingers[index + 1].rotation.x = -curl * 1.20
+	arm.thumb.rotation = Vector3(-curl * 0.56, curl * side * 0.7, side * (spread * 0.37 - curl * 0.22))
+
+func _make_leg(side: float, uniform: Material, wraps: Material, hollow: Material) -> Dictionary:
+	var hip = _joint(_body, Vector3(side * 0.102, 1.205, -0.031))
+	_span(hip, uniform, Vector3.ZERO, Vector3(0, -0.568, 0), 0.182, 0.149)
+	var knee = _joint(hip, Vector3(0, -0.567, 0))
+	_oval(knee, uniform, Vector3(0, 0, 0.016), Vector3(0.063, 0.079, 0.057))
+	_span(knee, uniform, Vector3.ZERO, Vector3(0, -0.532, -0.013), 0.137, 0.123)
+	_oval(knee, hollow, Vector3(0, -0.558, 0.046), Vector3(0.073, 0.066, 0.135))
+	_scar(knee, Vector3(0, -0.41, 0.039), 0.214, 6, -0.05, 0.03, wraps)
+	return {"hip": hip, "knee": knee}
+
+# Abre la mandíbula y tensa las hebras. Ignora diferencias mínimas de pose.
+func _open_mouth(amount: float, force: bool = false) -> void:
+	_jaw.rotation.x = amount * 1.31
+	_jaw.rotation.z = -amount * 0.18
+	_mouth.scale.y = 0.033 + amount * 0.113
+	_mouth.scale.x = 0.108 + amount * 0.017
+	_mouth.scale.z = 0.042 + amount * 0.024
+	_mouth.position.y = -0.106 - amount * 0.064
+	_mouth.position.z = 0.153 - amount * 0.092
+	_bite.position = Vector3(0, -0.120 - amount * 0.046, 0.181)
+	if not force and absf(_jaw_sample - amount) < 0.009:
+		return
+	_jaw_sample = amount
+	var jaw_pose = _jaw.transform
+	for index in range(_mouth_threads.instance_count):
+		var x = (index - 4.0) * 0.025
+		var z = 0.158 - absf(x) * 0.28
+		var start = Vector3(x, -0.077 - x * 0.18, z)
+		var end = jaw_pose * Vector3(x + (-0.012 if index % 2 else 0.015), -0.026, z - 0.006)
+		var strand_width = 0.005 + 0.008 * pow(1.0 - amount, 1.7)
+		_mouth_threads.set_instance_transform(index, _span_transform(start, end, strand_width, strand_width))
+
