@@ -803,3 +803,153 @@ func _batch_strands(parent: Node3D, material: String, threads: Array[Array]) -> 
 
 
 ## Monta una lámpara decorativa sin iluminar la planta por sí misma.
+func _lamp(at: Array, index: int) -> void:
+	var fixture = Node3D.new()
+	fixture.position = Vector3(at[0], 2.8, at[1])
+	_body.add_child(fixture)
+	fixture.rotation.y = 0 if index % 2 == 0 else PI / 2.0
+	_box(fixture, "rust", Vector3(0, 0.19, 0), Vector3(0.77, 0.23, 0.45))
+	_box(fixture, "velvet", Vector3(0, 0.08, 0), Vector3(0.64, 0.12, 0.34))
+	for side in [-1.0, 1.0]:
+		_box(fixture, "piping", Vector3(0, 0.012, side * 0.18), Vector3(0.69, 0.061, 0.039))
+		_box(fixture, "rust", Vector3(side * 0.285, -0.048, 0), Vector3(0.043, 0.067, 0.38))
+	_box(fixture, "transom", Vector3(0, -0.008, 0), Vector3(0.56, 0.037, 0.25))
+	var wires: Array[Array] = []
+	for side in [-1.0, 1.0]:
+		var start = Vector3(side * 0.24, -0.071, -0.15)
+		var bend = start + Vector3(side * 0.11, -0.18, 0.041)
+		var end = bend + Vector3(-side * 0.04, -0.14 - 0.07 * (index % 2), 0.10)
+		wires.append([start, bend, 0.016])
+		wires.append([bend, end, 0.011])
+	_batch_strands(fixture, "vein", wires)
+
+
+## Coloca la mesa de la pista o el soporte del ritual actual.
+func _console(at: Array, has_note: bool, trial_id: String, lobby: bool) -> void:
+	var x = float(at[0]) - 0.34
+	var z = float(at[1])
+	note = Vector3(x - 0.68, 0.0, z + 0.22)
+	key = Vector3(x - 0.68, 0.0, z - 0.31)
+	desk = note if trial_id.is_empty() else key
+	var table_z = z + 0.43 if trial_id == "seam" else z
+	var length = 0.64 if trial_id == "seam" else 1.56
+	_obstacle = Rect2(Vector2(x - 0.33, z - 0.78), Vector2(0.66, 1.56))
+	_box(_body, "binding", Vector3(x, 0.91, table_z), Vector3(0.66, 0.095, length))
+	_box(_body, "velvet", Vector3(x, 0.77, table_z), Vector3(0.56, 0.18, length - 0.10))
+	_box(_body, "swatch", Vector3(x - 0.03, 0.964, table_z + 0.04), Vector3(0.53, 0.019, minf(length - 0.12, 0.72)))
+	for x_side in [-0.23, 0.23]:
+		for z_side in [-1.0, 1.0]:
+			_box(_body, "velvet", Vector3(x + x_side, 0.39, table_z + z_side * (length * 0.5 - 0.12)), Vector3(0.072, 0.76, 0.072))
+	if has_note:
+		for offset in [-0.022, 0.0]:
+			var paper = _box(_body, "note", Vector3(x - 0.12 + offset, 0.984 + offset * 0.13, z + 0.22), Vector3(0.25, 0.018, 0.31))
+			paper.rotation.y = 0.28 + offset * 2.3
+		for line in 5:
+			var ink = _box(_body, "binding", Vector3(x - 0.12 + line * 0.008, 0.996, z + 0.13 + line * 0.035), Vector3(0.125 + line * 0.008, 0.003, 0.006))
+			ink.rotation.y = 0.28
+	if lobby:
+		_box(_body, "ink", Vector3(x - 0.06, 0.994, z), Vector3(0.37, 0.045, 0.36))
+		_box(_body, "note", Vector3(x - 0.085, 1.025, z), Vector3(0.285, 0.022, 0.30))
+	if not trial_id.is_empty():
+		_trial(x, z, trial_id)
+
+
+## Construye la estación interactiva que corresponde al identificador de prueba.
+func _trial(x: float, z: float, id: String) -> void:
+	var station = _face(_body, Vector3(x + 0.07, 0.0, z - 0.30), Vector3.LEFT)
+	var token = _face(station, Vector3(0, 1.32, 0.24), Vector3.BACK)
+	_ring(token, "thread", Vector3(0, 0.08, 0), 0.042, 0.01)
+	_box(token, "thread", Vector3(0.004, 0, 0), Vector3(0.025, 0.106, 0.019))
+	_box(token, "thread", Vector3(0.027, -0.045, 0), Vector3(0.049, 0.02, 0.019))
+	token.visible = false
+	match id:
+		"knots":
+			_box(station, "velvet", Vector3(0, 1.37, 0.032), Vector3(0.91, 0.75, 0.095))
+			var hollow = _sphere(station, "seam", Vector3(0, 1.345, 0.102), Vector3(0.37, 0.11, 0.06))
+			_sphere(station, "membrane", Vector3(0, 1.435, 0.141), Vector3(0.37, 0.05, 0.057))
+			_sphere(station, "membrane", Vector3(0, 1.254, 0.141), Vector3(0.37, 0.05, 0.067))
+			var knots: Array[MeshInstance3D] = []
+			for index in 3:
+				var side = (index - 1) * 0.26
+				var knot = _ring(station, "thread", Vector3(side, 1.36, 0.205), 0.038, 0.009)
+				knot.rotation.z = 0.45 + index * 0.64
+				knots.append(knot)
+				_box(station, "vein", Vector3(side, 1.21, 0.125), Vector3(0.014, 0.19, 0.016)).rotation.z = side * 0.37
+				_label(station, str(index + 1), Vector3(side, 1.51, 0.183), Color("#c7a782"))
+			_stitches(station, Vector3(-0.44, 1.73, 0.096), Vector3(0.44, 1.73, 0.096), 0.081)
+			# La firma puede volver a un nudo ya usado. Los tres permanecen hasta que cede el tapiz.
+			_trial_callback = func(progress: float) -> void:
+				for knot in knots:
+					knot.visible = progress < 0.999
+				hollow.scale.y = 0.11 + 0.04 * progress
+				token.visible = progress >= 0.999
+			_trial_signal_callback = func(phase: String, selected: String) -> void:
+				for index in knots.size():
+					var knot = knots[index]
+					var raised = phase == "show" and selected == str(index + 1)
+					knot.position.z = 0.281 if raised else 0.205
+					knot.scale = Vector3.ONE * (1.52 if raised else 1.0)
+					knot.material_override = _palette.note if raised else _palette.thread
+		"roller":
+			for side in [-1.0, 1.0]:
+				_box(station, "rust", Vector3(side * 0.39, 1.16, 0.056), Vector3(0.12, 0.48, 0.31))
+			var rollers: Array[MeshInstance3D] = []
+			for height in [1.13, 1.32]:
+				var roller = CylinderMesh.new()
+				roller.height = 0.73
+				roller.top_radius = 0.092
+				roller.bottom_radius = 0.092
+				roller.radial_segments = 14
+				var cylinder = _mesh(station, "rust", roller, Vector3(0, height, 0.105))
+				cylinder.rotation.z = PI * 0.5
+				rollers.append(cylinder)
+				_sphere(cylinder, "membrane", Vector3(0.068, 0.0, 0.067), Vector3(0.025, 0.025, 0.025))
+			var fabric = _quad(station, "stainedLinen", Vector3(0, 1.02, 0.224), Vector2(0.58, 0.49), Vector2.ONE)
+			var strike_mark = _box(station, "guide_thread", Vector3(0, 1.51, 0.174), Vector3(0.135, 0.043, 0.043))
+			strike_mark.visible = false
+			token.position.y = 0.92
+			_trial_callback = func(progress: float) -> void:
+				fabric.position.y = 1.02 - progress * 0.22
+				rollers[0].rotation.x = progress * TAU * 1.75
+				rollers[1].rotation.x = -progress * TAU * 1.75
+				token.visible = progress >= 0.999
+			# El golpe real levanta el rodillo superior. El rebote rojo solo lo desplaza un poco.
+			_trial_signal_callback = func(phase: String, _selected: String) -> void:
+				strike_mark.visible = phase in ["pull", "decoy"]
+				strike_mark.material_override = _palette.guide_thread if phase == "pull" else _palette.vein
+				rollers[1].position.y = 1.364 if phase == "pull" else 1.327 if phase == "decoy" else 1.32
+		"seam":
+			for side in [-1.0, 1.0]:
+				_box(station, "rust", Vector3(side * 0.31, 0.45, -0.19), Vector3(0.07, 0.80, 0.10))
+				_box(station, "binding", Vector3(side * 0.31, 0.45, 0.33), Vector3(0.078, 0.8, 0.10))
+				_sphere(station, "velvet", Vector3(side * 0.34, 0.87, 0.12), Vector3(0.09, 0.095, 0.3))
+			_box(station, "binding", Vector3(0, 0.61, 0.11), Vector3(0.69, 0.2, 0.6))
+			_sphere(station, "stainedLinen", Vector3(0, 0.73, 0.092), Vector3(0.34, 0.10, 0.32))
+			_sphere(station, "velvet", Vector3(0, 1.23, -0.175), Vector3(0.378, 0.62, 0.147))
+			var hollow = _sphere(station, "seam", Vector3(0, 1.23, -0.013), Vector3(0.125, 0.39, 0.052))
+			var left = _sphere(station, "membrane", Vector3(-0.071, 1.24, 0.027), Vector3(0.055, 0.40, 0.05))
+			var right = _sphere(station, "membrane", Vector3(0.071, 1.24, 0.027), Vector3(0.055, 0.40, 0.05))
+			for index in 9:
+				var fiber = _sphere(station, "thread", Vector3(sin(index * 2.17) * 0.056, 0.94 + index * 0.066, 0.057), Vector3(0.022, 0.038, 0.017))
+				fiber.rotation.z = sin(index * 1.67)
+			token.position.y = 1.23
+			var seam_pose = {"progress": 0.0, "pressure": 0.0}
+			var apply_pose = func() -> void:
+				var progress: float = seam_pose.progress
+				var pressure: float = seam_pose.pressure
+				hollow.scale.x = 0.125 + progress * 0.065 - pressure * 0.052
+				left.position.x = -0.071 - progress * 0.091 + pressure * 0.036
+				right.position.x = 0.071 + progress * 0.091 - pressure * 0.036
+				left.scale.z = 0.05 + pressure * 0.05
+				right.scale.z = left.scale.z
+				token.visible = progress >= 0.999
+			_trial_callback = func(progress: float) -> void:
+				seam_pose.progress = progress
+				apply_pose.call()
+			# La tela anuncia el cierre al hincharse e invade después la abertura.
+			_trial_signal_callback = func(phase: String, _selected: String) -> void:
+				seam_pose.pressure = 0.53 if phase == "warning" else 1.0 if phase == "pulse" else 0.0
+				apply_pose.call()
+
+
+## Elige un punto del archivo accesible y separado de los objetivos principales.
