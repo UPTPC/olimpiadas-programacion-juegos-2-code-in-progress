@@ -829,3 +829,238 @@ func _build_touch() -> void:
 
 
 # Monta el subtítulo y el salto de escena sin poner un modal sobre la criatura.
+func _build_capture() -> void:
+	capture_box = _frame(canvas, Color("#140b12ca"), Color("#934e59"), Vector2(12, 8))
+	capture_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	capture_box.offset_left = -408
+	capture_box.offset_right = 408
+	capture_box.offset_top = -91
+	capture_box.offset_bottom = -23
+	var content = _row(capture_box, 13)
+	capture_caption = _label(content, "", 20, INK, serif)
+	capture_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	capture_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	capture_caption.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	capture_skip = _button(content, "Saltar escena · Esc", game.finish_capture)
+	capture_skip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	capture_box.hide()
+
+
+# Pasa al efecto de pantalla la intensidad de la captura.
+func set_capture_progress(progress: float) -> void:
+	_vignette_style.set_shader_parameter("hurt", clampf(progress, 0.0, 1.0))
+
+
+# Detiene los desplazamientos decorativos y los pulsos de las capas visuales.
+func set_reduced_motion(enabled: bool) -> void:
+	reduced_motion = enabled
+	var motion = 0.0 if enabled else 1.0
+	_vignette_style.set_shader_parameter("motion", motion)
+	if _menu_style != null:
+		_menu_style.set_shader_parameter("motion", motion)
+	if _title_scene != null:
+		_title_scene.set_shader_parameter("motion", motion)
+
+
+# Sincroniza capas con el estado de la partida y conserva la oscuridad total cuando no hay luz.
+func sync(screen_name: String, world_lit: bool, panic: float) -> void:
+	var previous = screen
+	screen = screen_name
+	var in_world = screen in ["playing", "echo"]
+	shade.visible = screen == "playing" and not world_lit
+	hud.visible = in_world
+	capture_box.visible = screen == "capture"
+	touch_controls.visible = in_world and game.touch_enabled()
+	overlay.visible = not in_world and screen != "capture"
+	vignette.visible = (in_world or screen == "capture") and not shade.visible
+	top_board.visible = in_world
+	crosshair.visible = screen == "playing"
+	if screen != "playing":
+		_tangle_panel.hide()
+	_vignette_style.set_shader_parameter("panic", panic)
+	if screen != previous:
+		set_capture_progress(0.0 if screen != "capture" else 0.18)
+		var echo = screen == "echo"
+		caption.add_theme_font_override("font", serif if echo else mono)
+		caption.add_theme_font_size_override("font_size", 22 if echo else 15)
+		caption.add_theme_color_override("font_color", Color.WHITE if contrast or echo else BLOOD)
+		objective.add_theme_font_override("font", serif if echo else sans)
+		objective.add_theme_font_size_override("font_size", 23 if echo else 16)
+		_last_goal = ""
+
+
+# Controla el fundido al negro sin recrear su nodo.
+func fade(opacity: float) -> void:
+	veil.visible = opacity > 0.002
+	veil.color.a = opacity
+
+
+# Refuerza los contornos y los textos que se muestran sobre el escenario.
+func set_high_contrast(enabled: bool) -> void:
+	contrast = enabled
+	for label in [objective, caption, status, trial_hint, trial_feedback]:
+		var base = BLOOD if label == caption and screen != "echo" else MUTED if label == trial_hint else INK
+		label.add_theme_color_override("font_color", Color.WHITE if enabled else base)
+		label.add_theme_constant_override("outline_size", 6 if enabled else 4 if label in [caption, status] else 0)
+		label.add_theme_color_override("font_outline_color", Color.BLACK)
+	for value in status_values:
+		value.add_theme_color_override("font_color", Color.WHITE if enabled else THREAD)
+	top_board.modulate = Color.WHITE
+	equipment.high_contrast = enabled
+	equipment.queue_redraw()
+	_action_context.clear()
+	_tangle_step = -1
+	crosshair.high_contrast = enabled
+	crosshair.queue_redraw()
+
+
+# Muestra objetivos y subtítulos. El cálculo del ancho solo se repite si cambian sus textos.
+func render_hud(top: String, goal: String, _target: String, message: String, hint: String) -> void:
+	if _last_status != top or _last_goal != goal:
+		_last_status = top
+		_last_goal = goal
+		var pieces = top.split("   /   ", false)
+		var width = 18.0
+		for index in status_chips.size():
+			var chip = status_chips[index]
+			chip.visible = index < pieces.size() and (index == 0 or not pieces[index].begins_with("LUZ") and not pieces[index].begins_with("LLAVES") and not pieces[index].begins_with("RESERVA"))
+			if chip.visible:
+				var piece = pieces[index]
+				status_values[index].text = piece
+				var urgent = piece.begins_with("PÁNICO") or piece == "APAGÓN"
+				status_values[index].add_theme_color_override("font_color", Color.WHITE if contrast else BLOOD if urgent else THREAD)
+				width += mono.get_string_size(piece, HORIZONTAL_ALIGNMENT_LEFT, -1.0, 13).x + 23.0
+		var typeface = serif if screen == "echo" else sans
+		var goal_size = 23 if screen == "echo" else 16
+		var objective_width = typeface.get_string_size(goal, HORIZONTAL_ALIGNMENT_LEFT, -1.0, goal_size).x + 20.0
+		var compact = ceili(maxf(width, objective_width) / 32.0) * 32.0
+		status_row.visible = not top.is_empty()
+		var right_gutter = 264.0 if canvas.size.x >= 600 else 44.0
+		top_board.offset_right = top_board.offset_left + clampf(compact, 244.0, maxf(244.0, canvas.size.x - right_gutter))
+	objective.text = goal
+	objective.visible = not goal.is_empty()
+	status.text = message
+	status.visible = not message.is_empty()
+	caption.text = hint
+	caption.visible = not hint.is_empty()
+# Representa las acciones permitidas y oculta los botones que no corresponden al modo actual.
+func render_controls(context: Dictionary) -> void:
+	var touch: bool = context.get("touch", game.touch_enabled())
+	var mode: String = context.get("mode", "echo" if screen == "echo" else "")
+	var echo = mode == "echo" or screen == "echo"
+	var ritual = mode in ["knots", "roller", "seam"]
+	var tangled = mode == "entangled"
+	if tangled:
+		_render_tangle(context, touch)
+	else:
+		_tangle_panel.hide()
+	equipment.visible = not echo
+	if not echo:
+		equipment.update_items(context, touch)
+	var items: Array = context.get("parts", [])
+	var main_action: String = context.get("action", "")
+	var main_key: String = context.get("key", "")
+	if items.is_empty() and not main_action.is_empty():
+		items = [{"key": main_key, "action": main_action, "hold": context.get("hold", false)}]
+		var secondary: String = context.get("secondary_action", "")
+		if not secondary.is_empty():
+			items.append({"key": context.get("secondary_key", ""), "action": secondary})
+	if _action_context.size() != 3 or mode != _action_context[0] or touch != _action_context[1] or items != _action_context[2]:
+		_action_context = [mode, touch, items.duplicate(true)]
+		_position_actions(mode)
+		for child in action_flow.get_children():
+			action_flow.remove_child(child)
+			child.queue_free()
+		if not touch:
+			for index in items.size():
+				var item: Dictionary = items[index]
+				var verb: String = item.get("action", "")
+				var hold: bool = item.get("hold", false)
+				var badge: String = item.get("key", "")
+				_binding(action_flow, "Mantén " + badge if hold else badge, verb, index == 0)
+		var next_engaged = not items.is_empty() and not ritual and not echo
+		if crosshair.engaged != next_engaged:
+			crosshair.engaged = next_engaged
+			crosshair.queue_redraw()
+	var progress: float = context.get("progress", -1.0)
+	action_meter.visible = progress >= 0.0
+	if action_meter.visible:
+		action_meter.value = clampf(progress, 0.0, 1.0)
+	action_anchor.visible = not touch and not tangled and not items.is_empty()
+	shortcut_strip.visible = not touch and not echo and not ritual and not tangled and canvas.size.x >= 830.0
+	touch_pad.visible = not echo
+	touch_main_action.visible = not ritual and not tangled and not items.is_empty()
+	var touch_action = str(items[0].get("action", "")) if not items.is_empty() else ""
+	touch_main_action.text = touch_action if not touch_action.is_empty() and touch_action.length() <= 22 else "Continuar" if echo else "Interactuar"
+	touch_lamp.visible = not echo
+	touch_journal.visible = not echo
+	touch_pause.visible = not echo
+	touch_battery.visible = not echo and context.get("spares", 0) > 0
+	touch_battery.disabled = not context.get("recharge_available", false)
+	trial_box.visible = ritual and trial_box.visible
+	trial_actions.visible = touch and ritual
+
+
+# La lógica del ritual entrega la señal del momento. La interfaz solo la representa.
+func render_trial(trial: Variant, feedback: String, beat: Dictionary) -> void:
+	trial_box.visible = trial != null
+	if trial == null:
+		return
+	var fraction = clampf(float(trial.progress) / maxf(0.001, float(trial.total)), 0.0, 1.0)
+	trial_title.text = trial.title
+	trial_hint.text = trial.hint
+	trial_meter.text = "%d %%" % roundi(fraction * 100.0)
+	trial_progress.value = fraction
+	trial_feedback.text = feedback
+	trial_feedback.visible = not feedback.is_empty()
+	var phase: String = beat.get("phase", "")
+	var cue: String = beat.get("label", "")
+	var instruction: String = beat.get("detail", "")
+	if cue.is_empty() and trial.id == "roller":
+		cue = "Golpe %s · tira ahora" % beat.get("beat", 0) if beat.get("active", false) else "Espera el próximo golpe"
+	trial_signal.visible = not cue.is_empty()
+	trial_pulse.text = cue if instruction.is_empty() else "%s · %s" % [cue, instruction]
+	var mark: String = str(beat.get("knot", ""))
+	if trial.id == "roller" and phase in ["pull", "decoy", "wait"]:
+		mark = "●" if phase == "pull" else "×" if phase == "decoy" else "–"
+	elif trial.id == "seam" and phase in ["calm", "warning", "pulse"]:
+		mark = "●" if phase == "calm" else "△" if phase == "warning" else "×"
+	trial_mark.text = mark
+	trial_mark.visible = not mark.is_empty()
+	var urgent = phase in ["warning", "decoy", "pulse"] or not str(beat.get("knot", "")).is_empty()
+	var color = Color.WHITE if contrast else BLOOD if urgent else THREAD
+	# Las señales se consultan varias veces por segundo. Cambia el tema solo al mudar el color.
+	if color != _trial_signal_color:
+		_trial_signal_color = color
+		trial_mark.add_theme_color_override("font_color", color)
+		trial_pulse.add_theme_color_override("font_color", color)
+	if is_instance_valid(_trial_recall):
+		_trial_recall.disabled = phase == "show"
+
+
+# Reconstruye los botones táctiles al cambiar de ritual y reutiliza las acciones del teclado.
+func trial_buttons(trial: Variant) -> void:
+	var next_id = str(trial.id) if trial != null else ""
+	if next_id == _last_trial_id:
+		return
+	_last_trial_id = next_id
+	_trial_recall = null
+	for button in trial_actions.get_children():
+		trial_actions.remove_child(button)
+		button.queue_free()
+	if trial == null:
+		return
+	if trial.id == "knots":
+		for key in ["1", "2", "3"]:
+			_button(trial_actions, key, game.trial_action.bind(key), true)
+		_trial_recall = _button(trial_actions, "Repetir patrón", func(): game.recall_trial())
+	elif trial.id == "roller":
+		_button(trial_actions, "Tirar", game.trial_action.bind("pull"), true)
+	else:
+		var button = _button(trial_actions, "Mantener", func(): pass, true)
+		button.button_down.connect(func(): game.hold_trial = true)
+		button.button_up.connect(func(): game.hold_trial = false)
+	_button(trial_actions, "Soltar", game.leave_trial)
+
+
+# Aplica un color al fondo textil según el menú abierto.
