@@ -1064,3 +1064,201 @@ func trial_buttons(trial: Variant) -> void:
 
 
 # Aplica un color al fondo textil según el menú abierto.
+func _background(main: bool) -> void:
+	var backdrop = _rect(overlay, Color.WHITE)
+	_menu_style = _shader(BACKDROP)
+	_menu_style.set_shader_parameter("fabric", WALL if main or screen == "pause" else VELVET)
+	_menu_style.set_shader_parameter("motion", 0.0 if reduced_motion else 1.0)
+	var tone = Color("#721d33")
+	match screen:
+		"journal": tone = Color("#4c3327")
+		"settings": tone = Color("#38293a")
+		"ending": tone = Color("#8c2135")
+		"won": tone = Color("#5e342e")
+	_menu_style.set_shader_parameter("hue", Vector3(tone.r, tone.g, tone.b))
+	backdrop.material = _menu_style
+
+
+# Vuelve a crear la portada y enlaza ambas dificultades, ajustes, controles y extras.
+func show_title() -> void:
+	_clear_overlay()
+	_controls_open = false
+	var still = load(MENU_FRAME) as Texture2D
+	if still != null:
+		var art = _rect(overlay, Color.WHITE)
+		_title_scene = _shader(TITLE_SCENE)
+		_title_scene.set_shader_parameter("room", still)
+		_title_scene.set_shader_parameter("motion", 0.0 if reduced_motion else 1.0)
+		art.material = _title_scene
+	else:
+		_background(true)
+
+	var margin = _surface(overlay)
+	_title_content = _stack(margin, 8)
+	_title_content.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT)
+	_title_content.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	var heading = _stack(_title_content, 2)
+	_title_header = _label(heading, "Deversoria-Tristia", 66, INK, serif)
+	_title_header.add_theme_constant_override("outline_size", 3)
+	_title_header.add_theme_color_override("font_outline_color", Color("#10090f"))
+	var subtitle = _label(heading, "El registro de los ausentes", 23, THREAD, serif)
+	subtitle.add_theme_color_override("font_shadow_color", Color.BLACK)
+	_gap(_title_content, 12)
+	_rule(_title_content, Color("#915462"))
+	var lead = _label(_title_content, "Reúne las tres llaves. La Descosida se acerca cuando apartas la mirada y cada puerta cambia el camino.", 18, INK)
+	lead.add_theme_constant_override("line_spacing", 4)
+	_gap(_title_content, 6)
+
+	_title_choice("Entrar al hotel", "Normal · conservas el progreso tras una captura.", game.start_run.bind("normal"), true)
+	_title_choice("Entrar en Difícil", "Pierdes el progreso de la partida si te captura.", game.start_run.bind("hard"))
+	_gap(_title_content, 3)
+	var secondary = _row(_title_content, 9)
+	_title_action(secondary, "Controles", _show_controls)
+	_title_action(secondary, "Ajustes", game.open_settings.bind("menu"))
+	_title_action(secondary, "Extras", _show_extras)
+	_layout_title()
+
+
+# Añade un espacio vertical sin afectar el foco.
+func _gap(parent: Node, height: float) -> void:
+	var spacer = Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer.custom_minimum_size.y = height
+	parent.add_child(spacer)
+
+
+# Crea una opción de partida de dos líneas y conserva la navegación de teclado.
+func _title_choice(title: String, description: String, action: Callable, primary: bool = false) -> void:
+	var choice_row = _row(_title_content, 10)
+	var button = _button(choice_row, title, action)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.custom_minimum_size.y = 63
+	button.tooltip_text = description
+	for tint in ["font_color", "font_hover_color", "font_focus_color", "font_pressed_color", "font_hover_pressed_color"]:
+		button.add_theme_color_override(tint, Color.TRANSPARENT)
+	button.add_theme_stylebox_override("normal", _style(Color("#572a39ef") if primary else Color("#261a25e3"), Color("#bc7a78") if primary else Color("#684751"), Vector2(0, 0), 3))
+	button.add_theme_stylebox_override("hover", _style(Color("#633040"), Color("#f39e98"), Vector2.ZERO, 3))
+	button.add_theme_stylebox_override("pressed", _style(Color("#754052"), Color("#ffbdb4"), Vector2.ZERO, 4))
+	var inset = _surface(button)
+	inset.offset_left = 16
+	inset.offset_right = -17
+	var contents = _row(inset, 10)
+	_full(contents)
+	var details = _stack(contents, 0)
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.alignment = BoxContainer.ALIGNMENT_CENTER
+	_label(details, title, 19, INK)
+	_label(details, description, 14, Color("#e4cdca"))
+	var glyph = _label(contents, "›", 28, THREAD, serif)
+	glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_focus_first(button)
+
+
+# Construye los accesos secundarios de la portada con el mismo ancho.
+func _title_action(parent: Node, title: String, action: Callable) -> void:
+	var button = _button(parent, title, action)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.custom_minimum_size.y = 40
+	button.add_theme_stylebox_override("normal", _style(Color("#1d1520e8"), Color("#694e58"), Vector2(11, 6)))
+
+
+# Ajusta el texto y el encuadre según el tamaño de la ventana.
+func _layout_title() -> void:
+	if not is_instance_valid(_title_content) or not _title_content.is_inside_tree():
+		return
+	var width = maxf(300.0, canvas.size.x)
+	var height = maxf(240.0, canvas.size.y)
+	var left = clampf(width * 0.063, 17.0, 100.0)
+	var column = minf(548.0, width - left * 2.0)
+	_title_content.offset_left = left
+	_title_content.offset_right = left + column
+	_title_content.offset_top = -minf(276.0, height * 0.42)
+	_title_content.offset_bottom = minf(276.0, height * 0.42)
+	_title_header.add_theme_font_size_override("font_size", clampi(roundi(column / 8.8), 31, 67))
+	if _title_scene != null:
+		_title_scene.set_shader_parameter("aspect", width / height)
+
+
+# Abre la referencia de teclado dentro del menú principal.
+func _show_controls() -> void:
+	var page = new_card("Controles", "Deversoria-Tristia")
+	_controls_open = true
+	var hints = scroll(page)
+	for control in [
+		["WASD", "Caminar · también puedes usar las flechas"],
+		["Ratón", "Mirar · Q/R y Z/X ofrecen una alternativa"],
+		["Mayús", "Correr"],
+		["F", "Encender o apagar la linterna"],
+		["B", "Colocar una pila de repuesto"],
+		["E", "Interactuar · mantenla si la prueba lo indica"],
+		["1 · 2 · 3", "Elegir un nudo o desenredar el estambre"],
+		["C", "Soltar la prueba"],
+		["J", "Consultar el registro"],
+		["Esc", "Pausar o saltar la captura"],
+	]:
+		var strip = _frame(hints, Color("#21161e"), EDGE, Vector2(10, 6))
+		var row = _row(strip, 11)
+		_keycap(row, control[0])
+		var line = _label(row, control[1], 16, INK)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	menu_button(page, "Volver al menú", show_title)
+
+# Extras muestra el identificador solicitado. El sitio se abre únicamente al pulsar su botón.
+func _show_extras() -> void:
+	var page = new_card("Extras", "Tech-Flow")
+	_controls_open = true
+	var wallet_card = _frame(page, Color("#21161e"), Color("#715447"), Vector2(15, 12))
+	var row = _row(wallet_card, 12)
+	var emblem = TextureRect.new()
+	emblem.texture = load(TECH_FLOW_EMBLEM)
+	emblem.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	emblem.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	emblem.custom_minimum_size = Vector2(52, 52)
+	emblem.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(emblem)
+	var info = _stack(row, 4)
+	_label(info, "ID de Binance", 16, THREAD)
+	_label(info, BINANCE_ID, 28, INK, mono)
+	var result = _label(page, "", 15, MUTED)
+	result.hide()
+	menu_button(page, "Copiar ID", func():
+		DisplayServer.clipboard_set(BINANCE_ID)
+		result.text = "ID copiado al portapapeles." if DisplayServer.clipboard_get() == BINANCE_ID else "Puedes copiar el ID indicado arriba."
+		result.show()
+	)
+	menu_button(page, "techflowofficial.vercel.app ↗", func():
+		var opened = OS.shell_open(TECH_FLOW_URL)
+		result.text = "Se solicitó abrir el navegador." if opened == OK else "No se pudo abrir el navegador. Usa la dirección del botón."
+		result.show()
+	)
+	menu_button(page, "Volver al menú", show_title)
+
+
+# Vuelve a la portada cuando Esc se pulsa en Controles o Extras.
+func close_controls() -> bool:
+	if not _controls_open:
+		return false
+	show_title()
+	return true
+
+
+# Libera el menú anterior, cancela cualquier intro pendiente y borra sus referencias.
+func _clear_overlay() -> void:
+	if _studio_tween != null and _studio_tween.is_valid():
+		_studio_tween.kill()
+	_studio_tween = null
+	_studio_callback = Callable()
+	_studio_playing = false
+	for node in overlay.get_children():
+		overlay.remove_child(node)
+		node.queue_free()
+	_first_button = null
+	_title_scene = null
+	_title_content = null
+	_title_header = null
+	_menu_style = null
+
+
+# Monta la tarjeta compartida por pausa, registro, ajustes, controles y desenlaces.
