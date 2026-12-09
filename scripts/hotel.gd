@@ -953,3 +953,182 @@ func _trial(x: float, z: float, id: String) -> void:
 
 
 ## Elige un punto del archivo accesible y separado de los objetivos principales.
+func _place_archive(run: Dictionary, variant: int, wing: int, lobby: bool) -> void:
+	var candidates: Array[Vector3] = []
+	anchors.append(spawn)
+	for door in doors:
+		anchors.append(door.position)
+	for cell in cells:
+		if (absi(cell.x) + absi(cell.y)) % 2 != 0:
+			continue
+		var point = cell_center(cell)
+		if not walkable(point, 0.32):
+			continue
+		anchors.append(point)
+		var distance = point.distance_to(spawn)
+		if absf(point.x - spawn.x) <= 1.0 or distance < 4.0 or distance > 10.0 or point.distance_to(note) <= 3.0:
+			continue
+		if doors.any(func(door: Dictionary) -> bool: return point.distance_to(door.position) < 1.9):
+			continue
+		candidates.append(point)
+	if candidates.is_empty():
+		candidates = anchors
+	archive = candidates[posmod(variant * 3 + wing + 4, candidates.size())]
+	_folder = _face(_body, archive, Vector3.BACK)
+	_folder.rotation.y = variant * 0.71
+	_box(_folder, "swatch", Vector3(0, 0.034, 0), Vector3(0.32, 0.049, 0.43))
+	_box(_folder, "note", Vector3(-0.018, 0.061, -0.022), Vector3(0.25, 0.014, 0.31))
+	for index in 4:
+		_box(_folder, "binding", Vector3(-0.025, 0.069, -0.11 + index * 0.038), Vector3(0.14 + 0.009 * index, 0.003, 0.006))
+	var entries: Array = run.get("archive", {}).get("entries", [])
+	var ids = ["registro-de-turno", "parte-del-apagon", "orden-de-evacuacion"]
+	var archive_wing = wing + int(run.get("phase", "") == "key")
+	_folder.visible = not lobby and archive_wing < ids.size()
+	if _folder.visible:
+		_folder.visible = not entries.any(func(entry) -> bool: return entry is Dictionary and entry.get("id") == ids[archive_wing])
+
+
+## Materializa el repuesto y la estación ECO en los ramales.
+func _place_landmarks(extensions: Array, wing: int, variant: int) -> void:
+	var forbidden: Array[Vector3] = [note, archive]
+	for door in doors:
+		forbidden.append(door.position)
+	var battery_site = _wall_site(extensions, forbidden, 7.8 + wing * 0.6)
+	if not battery_site.is_empty():
+		var id := "wing-%d" % wing
+		var spot: Vector3 = battery_site.point
+		var box := _face(_body, spot - battery_site.facing * 0.36, battery_site.facing)
+		box.name = "BateriaDeTela"
+		_box(box, "ink", Vector3(0, 0.68, 0), Vector3(0.78, 0.66, 0.16))
+		_box(box, "guide_thread", Vector3(0, 0.67, 0.086), Vector3(0.68, 0.28, 0.07))
+		_box(box, "swatch", Vector3(0, 0.50, 0.119), Vector3(0.65, 0.073, 0.23))
+		var battery_case := _face(box, Vector3(0.09, 0.65, 0.185), Vector3.BACK)
+		battery_case.rotation.z = -0.18
+		_box(battery_case, "stainedLinen", Vector3.ZERO, Vector3(0.27, 0.12, 0.14))
+		_box(battery_case, "thread", Vector3(0.14, 0, 0), Vector3(0.035, 0.067, 0.074))
+		_box(battery_case, "guide_thread", Vector3(-0.09, 0, 0.072), Vector3(0.030, 0.095, 0.014))
+		_box(battery_case, "ink", Vector3(-0.044, 0, 0.074), Vector3(0.037, 0.014, 0.017))
+		_box(battery_case, "ink", Vector3(0.053, 0, 0.074), Vector3(0.047, 0.014, 0.017))
+		_box(battery_case, "ink", Vector3(0.053, 0, 0.075), Vector3(0.015, 0.048, 0.017))
+		_stitches(box, Vector3(-0.31, 0.54, 0.142), Vector3(0.31, 0.54, 0.142), 0.09)
+		_label(box, "BATERÍA", Vector3(0, 0.90, 0.092), Color("#dfc595"))
+		_battery_models[id] = battery_case
+		battery_spots.append({"id": id, "position": spot})
+		forbidden.append(spot)
+	var echo_site = _wall_site(extensions, forbidden, 10.9 + variant * 0.29)
+	if not echo_site.is_empty():
+		echo_position = echo_site.point
+		_echo_model = _face(_body, echo_position - echo_site.facing * 0.38, echo_site.facing)
+		_echo_model.name = "EstacionDeEco"
+		_box(_echo_model, "ink", Vector3(0, 1.09, 0), Vector3(0.85, 0.86, 0.16))
+		_box(_echo_model, "stainedLinen", Vector3(0, 1.09, 0.086), Vector3(0.68, 0.69, 0.047))
+		_box(_echo_model, "binding", Vector3(0, 0.69, 0.15), Vector3(0.83, 0.073, 0.31))
+		_stitches(_echo_model, Vector3(-0.33, 0.78, 0.118), Vector3(0.33, 0.78, 0.118), 0.076)
+		for side in [-1.0, 1.0]:
+			var spool := Vector3(side * 0.15, 1.10, 0.12)
+			var ring := _ring(_echo_model, "guide_thread", spool, 0.079, 0.020)
+			ring.rotation.x = PI * 0.5
+			_sphere(_echo_model, "piping", spool + Vector3.FORWARD * -0.031, Vector3(0.028, 0.028, 0.028))
+		var lead: Array[Array] = [
+			[Vector3(-0.16, 1.02, 0.15), Vector3(0.03, 0.91, 0.15), 0.018],
+			[Vector3(0.03, 0.91, 0.15), Vector3(0.16, 1.03, 0.15), 0.018],
+			[Vector3(0.16, 1.03, 0.15), Vector3(0.29, 0.83, 0.17), 0.016],
+		]
+		_batch_strands(_echo_model, "fresh_thread", lead)
+		_label(_echo_model, "ECO", Vector3(0, 1.35, 0.12), Color("#4a2732"))
+
+
+## Busca un punto de pared alcanzable con espacio para la interacción.
+func _wall_site(extensions: Array, forbidden: Array[Vector3], desired_range: float) -> Dictionary:
+	var best := {}
+	var best_score := -INF
+	for cell in cells:
+		var point := cell_center(cell)
+		var distance := point.distance_to(spawn)
+		if distance < 3.0 or not walkable(point, 0.31):
+			continue
+		if forbidden.any(func(other: Vector3) -> bool: return point.distance_squared_to(other) < 4.0):
+			continue
+		var preferred := false
+		for patch in extensions:
+			if point.x > patch[0] and point.x < patch[1] and point.z > patch[2] and point.z < patch[3]:
+				preferred = true
+				break
+		var score := (4.9 if preferred else 0.0) - absf(distance - desired_range)
+		if score <= best_score:
+			continue
+		for direction in NEIGHBORS:
+			if not _floor.has(cell + direction):
+				best = {"point": point, "facing": Vector3(-direction.x, 0.0, -direction.y)}
+				best_score = score
+				break
+	return best
+
+
+## Distribuye rastros visuales por el recorrido.
+func _traces(wing: int) -> void:
+	var pools = 0
+	for cell in cells:
+		var point = cell_center(cell)
+		if not walkable(point, 0.4):
+			continue
+		if pools < 8 + wing and _rng.randf() < 0.11:
+			var size = Vector2(_rng.randf_range(0.80, 1.34), _rng.randf_range(0.43, 1.01))
+			var patch = _plane(_body, "puddle", point + Vector3.UP * (0.024 + pools * 0.0007), size, Vector2.ONE)
+			patch.rotation.y = _rng.randf() * TAU
+			_wet_cells[cell] = true
+			pools += 1
+		elif _rng.randf() < 0.055:
+			var drift = point + Vector3(_rng.randf_range(-0.2, 0.2), 0.026, _rng.randf_range(-0.2, 0.2))
+			var cloth = _box(_body, "swatch", drift, Vector3(0.18, 0.018, 0.12))
+			cloth.rotation.y = _rng.randf() * TAU
+
+
+## Une manchas y remiendos de suelo para orientar al jugador.
+func _stained_trail(wing: int) -> void:
+	var forward = Vector3(-sin(yaw), 0, -cos(yaw))
+	var side = forward.cross(Vector3.UP)
+	var fibers: Array[Array] = []
+	var cloth = _detail_random.randf_range(-0.16, 0.34)
+	for index in 5 + wing:
+		var at = spawn + forward * (2.0 + index * 0.71) + side * (sin(index * 0.66 + 1.1) * 0.43 + cloth)
+		if not walkable(at, 0.38):
+			continue
+		at.y = 0.039 + index * 0.0005
+		var coverage = Vector2(0.72 + _detail_random.randf() * 0.75, 0.89 + _detail_random.randf() * (0.55 + wing * 0.2))
+		var smear = _plane(_body, "spilled_floor", at, coverage, Vector2.ONE)
+		smear.rotation.y = yaw + _detail_random.randf_range(-0.53, 0.53)
+		for strand in 5:
+			var from = at + side * _detail_random.randf_range(-0.32, 0.32) + forward * _detail_random.randf_range(-0.4, 0.4)
+			var end = from + forward * _detail_random.randf_range(0.08, 0.23) + side * _detail_random.randf_range(-0.15, 0.16)
+			end.y = at.y + 0.012
+			fibers.append([from, end, _detail_random.randf_range(0.004, 0.013)])
+	_batch_strands(_body, "fresh_thread", fibers)
+
+
+## Prepara un lote de mallas de insectos para reducir llamadas de dibujo.
+func _build_swarm(bounds: Rect2) -> void:
+	for door in doors:
+		var normal: Vector3 = door.normal
+		var side = Vector3(normal.z, 0, -normal.x)
+		for index in 7:
+			var origin = door.position - normal * 0.38 + side * (index - 3) * 0.09
+			_insects.append({
+				"origin": origin + Vector3.UP * 0.038, "normal": normal, "side": side,
+				"phase": _rng.randf() * 8.0, "size": _rng.randf_range(0.045, 0.080), "drift": _rng.randf_range(-0.405, 0.405),
+			})
+	_swarm = MultiMeshInstance3D.new()
+	var shape = MultiMesh.new()
+	var insect_mesh = PlaneMesh.new()
+	insect_mesh.size = Vector2.ONE
+	shape.transform_format = MultiMesh.TRANSFORM_3D
+	shape.mesh = insect_mesh
+	shape.instance_count = _insects.size()
+	shape.custom_aabb = AABB(Vector3(bounds.position.x, 0, bounds.position.y), Vector3(bounds.size.x, 0.2, bounds.size.y))
+	_swarm.multimesh = shape
+	_swarm.material_override = _palette.bug
+	_swarm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_body.add_child(_swarm)
+
+
+## Carga materiales que se reutilizan aunque cambie el plano.
