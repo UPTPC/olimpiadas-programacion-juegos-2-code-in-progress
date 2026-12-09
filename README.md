@@ -67,6 +67,8 @@ Los ajustes de accesibilidad incluyen subtítulos direccionales, contraste alto,
 
 ## Pruebas y exportación
 
+La [guía de evidencias de la rúbrica](docs/RUBRICA.md) reúne las decisiones de desarrollo, las pruebas y la medición de navegación.
+
 Ejecuta las comprobaciones con el binario de Godot desde la carpeta del proyecto.
 
 ```powershell
