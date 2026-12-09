@@ -664,3 +664,146 @@ func _move_toward(goal: Vector3, step: float) -> void:
 	moving = true
 
 # Crea color y relieve a partir de dos fibras cruzadas y un moteado estable.
+func _build_weave() -> void:
+	if not _shared_weave.is_empty():
+		_cloth_map = _shared_weave[0]
+		_cloth_normal = _shared_weave[1]
+		return
+	const SIZE = 96
+	var albedo = Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGB8)
+	var normals = Image.create_empty(SIZE, SIZE, false, Image.FORMAT_RGB8)
+	var relief = PackedFloat32Array()
+	relief.resize(SIZE * SIZE)
+	var noise = RandomNumberGenerator.new()
+	noise.seed = 1979
+	for y in range(SIZE):
+		for x in range(SIZE):
+			var warp = pow(sin(PI * (x % 8) / 8.0), 1.4)
+			var weft = pow(sin(PI * (y % 8) / 8.0), 1.4)
+			var thread = warp * (0.72 + weft * 0.27) if ((x >> 3) + (y >> 3)) % 2 else weft * (0.72 + warp * 0.27)
+			var grain = noise.randf_range(-0.06, 0.06)
+			relief[y * SIZE + x] = thread + grain
+			var stain = pow(maxf(0.0, sin(x * 0.134 + y * 0.079) * cos(y * 0.173 - x * 0.067)), 2.0)
+			var value = (143.0 + thread * 87.0 + grain * 138.0 - stain * 33.0) / 255.0
+			albedo.set_pixel(x, y, Color(value, value, value))
+	for y in range(SIZE):
+		for x in range(SIZE):
+			var dx = relief[y * SIZE + posmod(x - 1, SIZE)] - relief[y * SIZE + (x + 1) % SIZE]
+			var dy = relief[((y + 1) % SIZE) * SIZE + x] - relief[posmod(y - 1, SIZE) * SIZE + x]
+			var normal = Vector3(dx * 0.86, dy * 0.86, 1.0).normalized() * 0.5 + Vector3.ONE * 0.5
+			normals.set_pixel(x, y, Color(normal.x, normal.y, normal.z))
+	albedo.generate_mipmaps()
+	normals.generate_mipmaps(true)
+	_cloth_map = ImageTexture.create_from_image(albedo)
+	_cloth_normal = ImageTexture.create_from_image(normals)
+	_shared_weave.assign([_cloth_map, _cloth_normal])
+
+# Reutiliza los materiales por tinte y rugosidad para no recrearlos al animar.
+func _surface(color: String, roughness: float = 0.93) -> StandardMaterial3D:
+	var key = color + str(roughness)
+	if _swatches.has(key):
+		return _swatches[key]
+	var material = StandardMaterial3D.new()
+	material.albedo_color = Color(color)
+	material.albedo_texture = _cloth_map
+	material.normal_enabled = true
+	material.normal_texture = _cloth_normal
+	material.normal_scale = 0.46
+	material.roughness = roughness
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_swatches[key] = material
+	return material
+
+func _joint(parent: Node3D, point: Vector3, label: String = "") -> Node3D:
+	var node = Node3D.new()
+	if not label.is_empty():
+		node.name = label
+	parent.add_child(node)
+	node.position = point
+	return node
+
+func _mesh(parent: Node3D, geom: Mesh, surface: Material, point: Vector3, size: Vector3, shadow: bool = false) -> MeshInstance3D:
+	var node = MeshInstance3D.new()
+	node.mesh = geom
+	node.material_override = surface
+	if not shadow:
+		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	node.position = point
+	node.scale = size
+	return node
+
+func _oval(parent: Node3D, surface: Material, point: Vector3, size: Vector3, shadow: bool = false) -> MeshInstance3D:
+	return _mesh(parent, _sphere, surface, point, size, shadow)
+
+func _span_transform(first: Vector3, last: Vector3, width: float, depth: float) -> Transform3D:
+	var direction = first - last
+	if direction.length_squared() < 0.00000001:
+		return Transform3D(Basis.IDENTITY.scaled(Vector3.ZERO), first)
+	var basis = Basis(Quaternion(Vector3.UP, direction.normalized())).scaled_local(Vector3(width, direction.length(), depth))
+	return Transform3D(basis, first.lerp(last, 0.5))
+
+func _span(parent: Node3D, surface: Material, first: Vector3, last: Vector3, width: float, depth: float = -1.0) -> MeshInstance3D:
+	var node = _mesh(parent, _segment, surface, Vector3.ZERO, Vector3.ONE)
+	node.transform = _span_transform(first, last, width, depth if depth > 0.0 else width)
+	return node
+
+# Agrupa puntadas y fibras finas con la misma malla en una sola instancia.
+func _strands(parent: Node3D, surface: Material, pairs: Array, width: float) -> MultiMeshInstance3D:
+	var batch = MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = _fiber
+	batch.instance_count = pairs.size()
+	for index in range(pairs.size()):
+		batch.set_instance_transform(index, _span_transform(pairs[index][0], pairs[index][1], width, width))
+	var node = MultiMeshInstance3D.new()
+	node.material_override = surface
+	node.multimesh = batch
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
+	return node
+
+func _frays(parent: Node3D, origin: Vector3, side: float, size: float, surface: Material) -> void:
+	var links: Array = []
+	for index in range(14):
+		var angle = index * 2.39996
+		var start = origin + Vector3(cos(angle) * size * 0.35, sin(angle) * size, sin(angle * 0.44) * size * 0.5)
+		var middle = start + Vector3(side * 0.38, -0.32, cos(angle) * 0.34) * size
+		var end = start + Vector3(side * (0.8 + (index % 4) * 0.15), -0.59, sin(angle) * 0.58) * size
+		links.append([start, middle])
+		links.append([middle, end])
+	_strands(parent, surface, links, 0.0065)
+
+func _scar(parent: Node3D, origin: Vector3, length: float, count: int, incline: float, wide: float, surface: Material) -> void:
+	var stitches: Array = []
+	for index in range(count):
+		var y = length * index / float(count)
+		var point = origin + Vector3(y * incline, y, 0.012 * sin(PI * index / count))
+		stitches.append([point + Vector3(-wide, -0.009, 0), point + Vector3(wide, 0.008, 0.004)])
+	_strands(parent, surface, stitches, maxf(0.004, wide * 0.30))
+
+func _rag(parent: Node3D, surface: Material, offset: Vector3, length: float, width: float, sign_x: float) -> MeshInstance3D:
+	var cloth = SurfaceTool.new()
+	cloth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	cloth.set_smooth_group(-1)
+	var previous: Array[Vector3] = []
+	for row in range(8):
+		var t = row / 7.0
+		var sag = Vector3(sign_x * (sin(t * 2.7) * width + t * width * 0.7), -t * length, sin(t * 5.2) * width * 0.35)
+		var fray = width * pow(1.0 - t, 0.55)
+		var crease = sin(t * 16.0) * width * 0.20
+		var section = [sag + Vector3(-fray, 0, crease), sag + Vector3(0, 0, width * (0.28 + sin(t * 7.1) * 0.22)), sag + Vector3(fray * 0.78, crease, -crease)]
+		if not previous.is_empty():
+			for column in range(2):
+				var corners = [previous[column], section[column], previous[column + 1], previous[column + 1], section[column], section[column + 1]]
+				for index in range(corners.size()):
+					var u = (column + (1 if index in [2, 3, 5] else 0)) / 2.0
+					var v = t if index in [1, 4, 5] else (row - 1) / 7.0
+					cloth.set_uv(Vector2(u, v))
+					cloth.add_vertex(corners[index])
+		previous.assign(section)
+	cloth.generate_normals()
+	cloth.generate_tangents()
+	return _mesh(parent, cloth.commit(), surface, offset, Vector3.ONE)
+
+# Compone el cuerpo con brazos, máscara, mandíbula y un tercer brazo de arrastre.
