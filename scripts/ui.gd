@@ -1,0 +1,556 @@
+extends CanvasLayer
+
+# Esta capa monta la portada, los menús y el HUD sobre la cámara 3D.
+const INK = Color("#f1e5da")
+const MUTED = Color("#bca9a8")
+const THREAD = Color("#d3a89a")
+const RUST = Color("#a63e50")
+const BLOOD = Color("#f08b8d")
+const EDGE = Color("#56333b")
+const WALL = preload("res://assets/textures/wallpaper.png")
+const VELVET = preload("res://assets/textures/velvet.png")
+const MENU_FRAME = "res://assets/textures/main_menu.webp"
+const BINANCE_ID = "1216546976"
+const TECH_FLOW_URL = "https://techflowofficial.vercel.app"
+const StudioBrand = preload("res://scripts/studio_brand.gd")
+const TECH_FLOW_EMBLEM = "res://assets/tech-flow/emblema.png"
+const STUDIO_INK = Color("#8beaf6")
+
+# Desplaza levemente el render del hotel. La opción de movimiento reducido anula el desplazamiento.
+const TITLE_SCENE = """
+shader_type canvas_item;
+uniform sampler2D room : source_color, repeat_disable, filter_linear;
+uniform float motion = 1.0;
+uniform float aspect = 1.7778;
+
+float noise(vec2 point) {
+	return fract(sin(dot(point, vec2(37.1, 97.3))) * 46753.5453);
+}
+
+void fragment() {
+	vec2 uv = UV;
+	vec2 art_uv = uv;
+	float scale = min(1.0, aspect / 1.7778);
+	art_uv.x = 0.72 + (uv.x - 0.72) * scale;
+	art_uv = vec2(0.70, 0.47) + (art_uv - vec2(0.70, 0.47)) * 0.966;
+	art_uv += vec2(sin(TIME * 0.28) * 0.005, sin(TIME * 0.18) * 0.004) * motion;
+	vec3 ink = vec3(0.018, 0.012, 0.021);
+	vec3 sampled = texture(room, art_uv).rgb;
+	float weight = smoothstep(0.16, 0.68, uv.x);
+	float rim = 1.0 - smoothstep(0.33, 0.77, length((uv - vec2(0.68, 0.46)) * vec2(0.83, 1.1)));
+	float breathing = 0.90 + 0.10 * sin(TIME * 0.41) * motion;
+	vec3 color = mix(ink, sampled * vec3(0.84, 0.56, 0.64) * rim * breathing, weight);
+	color = mix(color, ink, 1.0 - smoothstep(0.005, 0.094, min(uv.y, 1.0 - uv.y)));
+	float weave = sin(uv.y * 1423.0) * sin(uv.x * 2082.0) * 0.009;
+	float dust = step(0.997, noise(floor((uv + vec2(0.0, TIME * 0.003 * motion)) * vec2(201.0, 152.0))));
+	color += vec3(0.20, 0.086, 0.076) * dust * rim * 0.19;
+	COLOR = vec4(color + weave * (0.40 + weight * 0.6), 1.0);
+}
+"""
+
+# Mezcla la textura base con un halo suave para separar el modal del escenario.
+const BACKDROP = """
+shader_type canvas_item;
+uniform sampler2D fabric : source_color, repeat_enable, filter_linear_mipmap;
+uniform vec3 hue : source_color = vec3(0.30, 0.034, 0.073);
+uniform float motion = 1.0;
+
+float grain(vec2 point) {
+	return fract(sin(dot(point, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+void fragment() {
+	vec2 uv = UV;
+	vec2 radial = (uv - vec2(0.69, 0.43)) * vec2(1.2, 0.89);
+	float glow = exp(-8.9 * dot(radial, radial));
+	float breath = 1.0 + sin(TIME * 0.48) * 0.074 * motion;
+	vec3 weave = texture(fabric, vec2(uv.x * 1.7, uv.y)).rgb;
+	vec3 color = vec3(0.013, 0.008, 0.012) + weave * (0.021 + 0.077 * glow);
+	color += hue * glow * 0.29 * breath;
+	float broken = step(0.971, grain(floor(uv * vec2(310.0, 203.0))));
+	color += hue * broken * 0.062;
+	COLOR = vec4(color, 1.0);
+}
+"""
+
+# Somete la periferia a un viñeteado que crece con el pánico y la captura.
+const ATMOSPHERE = """
+shader_type canvas_item;
+uniform float panic = 0.0;
+uniform float hurt = 0.0;
+uniform float motion = 1.0;
+
+float hash(vec2 point) {
+	return fract(sin(dot(point, vec2(71.7, 247.7))) * 47811.7);
+}
+
+void fragment() {
+	vec2 p = (UV - vec2(0.5, 0.50)) * vec2(1.03, 0.94);
+	float radius = length(p);
+	float pulse = sin(TIME * (2.34 + panic * 2.0)) * 0.14 * motion;
+	float edge = smoothstep(0.20, 0.70, radius);
+	float fringe = smoothstep(0.36, 0.68, radius);
+	float closure = smoothstep(0.54, 0.98, hurt);
+	float cine = max(0.0, closure * 0.050 - min(UV.y, 1.0 - UV.y));
+	float fibers = hash(floor(FRAGCOORD.xy * vec2(0.32, 0.54))) * fringe * 0.048;
+	float opacity = edge * (0.25 + panic * (0.31 + pulse) + hurt * 0.38) + fibers + cine * 13.0;
+	float bruise = max(panic * 0.54, hurt * 0.72);
+	vec3 color = vec3(0.083, 0.002, 0.018) * bruise * fringe;
+	COLOR = vec4(color, clamp(opacity, 0.0, 0.96));
+}
+"""
+
+# Las costuras se dibujan en el contorno del panel y se regeneran al cambiar su tamaño.
+class Stitches extends Control:
+	var color = Color("#a35f63")
+	var margin = 8.0
+	var cut = false
+
+	# Las puntadas solo deben rehacerse al cambiar el perímetro del panel.
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_RESIZED:
+			queue_redraw()
+
+	func _draw() -> void:
+		var bounds = size - Vector2(margin, margin)
+		for x in range(int(margin) + 8, int(bounds.x) - 4, 14):
+			var tilt = 1.0 if floori(float(x) / 14.0) % 2 == 0 else -1.0
+			if cut and x % 5 == 1:
+				continue
+			draw_line(Vector2(x - 2, margin - 1.7 * tilt), Vector2(x + 3, margin + 1.7 * tilt), color, 1.1, true)
+			draw_line(Vector2(x - 2, bounds.y + 1.6 * tilt), Vector2(x + 3, bounds.y - 1.6 * tilt), color.darkened(0.15), 1.1, true)
+		for y in range(int(margin) + 9, int(bounds.y) - 5, 15):
+			draw_line(Vector2(margin - 1.6, y + 2), Vector2(margin + 1.6, y - 2), color.darkened(0.12), 1.0, true)
+			draw_line(Vector2(bounds.x + 1.6, y + 2), Vector2(bounds.x - 1.6, y - 2), color.darkened(0.20), 1.0, true)
+		for offset in [Vector2(margin, margin), bounds]:
+			draw_circle(offset, 2.4, color.lightened(0.17), true, -1, true)
+
+
+# Dibujo ligero de la retícula. Solo cambia cuando la mira alcanza un objetivo.
+class Reticle extends Control:
+	var engaged = false
+	var high_contrast = false
+
+	func _draw() -> void:
+		var center = size * 0.5
+		var tint = Color("#fff5ee") if high_contrast else Color("#f3c6ac") if engaged else Color("#d9aaa385")
+		draw_circle(center, 1.7 if engaged else 1.1, tint, true, -1, true)
+		if engaged:
+			for direction in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+				draw_line(center + direction * 4.5, center + direction * 8.5, tint, 1.1, true)
+
+
+# Indicadores de linterna, repuestos y llaves dibujados sobre un solo control.
+class Equipment extends Control:
+	var typeface: Font
+	var charge = 0
+	var lit = false
+	var spares = 0
+	var reserve = 0
+	var enabled = false
+	var touch = false
+	var high_contrast = false
+	var keys: Array = []
+
+	# Compara el estado visible antes de pedir un redibujado del equipo.
+	func update_items(data: Dictionary, touch_input: bool) -> void:
+		var next_charge = clampi(ceili(float(data.get("charge", 0.0))), 0, 100)
+		var next_keys: Array = data.get("keys", [])
+		var next_lit: bool = data.get("lit", false)
+		var next_spares: int = data.get("spares", 0)
+		var next_reserve: int = data.get("reserve", 0)
+		var next_enabled: bool = data.get("recharge_available", false)
+		if charge == next_charge and keys == next_keys and lit == next_lit and spares == next_spares and reserve == next_reserve and enabled == next_enabled and touch == touch_input:
+			return
+		charge = next_charge
+		keys = next_keys.duplicate()
+		lit = next_lit
+		spares = next_spares
+		reserve = next_reserve
+		enabled = next_enabled
+		touch = touch_input
+		queue_redraw()
+
+	func _draw() -> void:
+		var cloth = Color("#110d14f0")
+		var edge = Color("#81515e") if not high_contrast else Color("#e4cfae")
+		var white = Color("#fff0de")
+		var secondary = Color("#c1aaa9")
+		var fill = Color("#f08b8d") if charge <= 20 else Color("#d1ad78")
+		draw_rect(Rect2(Vector2.ZERO, size), cloth)
+		draw_rect(Rect2(Vector2(0.5, 0.5), size - Vector2.ONE), edge, false)
+		draw_rect(Rect2(Vector2(1, 1), Vector2(3, 44)), fill)
+		draw_string(typeface, Vector2(14, 21), "LINTERNA", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, white)
+		var number = "%d%%" % charge
+		var number_width = typeface.get_string_size(number, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		draw_string(typeface, Vector2(size.x - 14 - number_width, 23), number, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, fill)
+		var bar_width = (size.x - 28.0 - 45.0) / 10.0
+		for cell in range(10):
+			var at = Vector2(14.0 + cell * (bar_width + 5.0), 33)
+			draw_rect(Rect2(at, Vector2(bar_width, 5)), Color("#422e3a"))
+			var part = clampf(float(charge) / 10.0 - cell, 0.0, 1.0)
+			if part > 0:
+				draw_rect(Rect2(at, Vector2(bar_width * part, 5)), fill if lit else fill.darkened(0.20))
+		var light_name = "Encendida" if lit else "Apagada"
+		draw_string(typeface, Vector2(14, 55), light_name, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, secondary)
+		if not touch:
+			_cap(Vector2(size.x - 33, 42), "F", 19, white)
+		draw_line(Vector2(14, 65), Vector2(size.x - 14, 65), edge.darkened(0.45))
+		draw_rect(Rect2(Vector2(14, 75), Vector2(15, 9)), secondary, false)
+		draw_rect(Rect2(Vector2(29, 77), Vector2(2, 5)), secondary)
+		var batteries = "%d pilas" % spares
+		if reserve > 0:
+			batteries += "  +%d%%" % reserve
+		draw_string(typeface, Vector2(37, 84), batteries, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, white)
+		if enabled and not touch:
+			_cap(Vector2(size.x - 33, 72), "B", 19, fill)
+		draw_string(typeface, Vector2(14, 103), "LLAVES", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, secondary)
+		for index in range(3):
+			var point = Vector2(14 + index * 67, 111)
+			var active = index < keys.size()
+			var key_color = fill if active else secondary.darkened(0.40)
+			draw_rect(Rect2(point, Vector2(62, 21)), Color("#231923"))
+			draw_rect(Rect2(point, Vector2(62, 21)), key_color.darkened(0.47), false)
+			draw_arc(point + Vector2(10, 10), 3.4, 0.0, TAU, 10, key_color, 1.0, true)
+			draw_line(point + Vector2(13, 10), point + Vector2(20, 10), key_color, 1.0, true)
+			draw_line(point + Vector2(18, 10), point + Vector2(18, 13), key_color, 1.0, true)
+			var symbol = str(keys[index]) if active else "—"
+			draw_string(typeface, point + Vector2(26, 14), symbol, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, key_color)
+
+	# Pinta la tecla junto al indicador correspondiente sin crear un nodo adicional.
+	func _cap(point: Vector2, key: String, width: float, tint: Color) -> void:
+		draw_rect(Rect2(point, Vector2(width, 16)), Color("#33242e"))
+		draw_rect(Rect2(point, Vector2(width, 16)), tint.darkened(0.25), false)
+		draw_string(typeface, point + Vector2(5, 12), key, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, tint)
+
+
+# Referencias a las capas y controles persistentes durante la partida.
+var game: Node
+var canvas: Control
+var shade: ColorRect
+var veil: ColorRect
+var vignette: ColorRect
+var hud: Control
+var overlay: Control
+var card: VBoxContainer
+var top_board: PanelContainer
+var objective: Label
+var caption: Label
+var status: Label
+var status_row: HFlowContainer
+var status_chips: Array[PanelContainer] = []
+var status_values: Array[Label] = []
+var crosshair: Reticle
+var trial_box: PanelContainer
+var trial_title: Label
+var trial_hint: Label
+var trial_meter: Label
+var trial_progress: ProgressBar
+var trial_feedback: Label
+var trial_actions: HBoxContainer
+var trial_pulse: Label
+var trial_signal: HBoxContainer
+var trial_mark: Label
+var touch_controls: Control
+var capture_box: PanelContainer
+var capture_caption: Label
+var capture_skip: Button
+var screen = "menu"
+var contrast = false
+var reduced_motion = false
+var serif: SystemFont
+var mono: SystemFont
+var sans: SystemFont
+# Los materiales y las cachés evitan reconstruir una pantalla por cada cambio del reloj.
+var _vignette_style: ShaderMaterial
+var _menu_style: ShaderMaterial
+var _first_button: Button
+var _last_status = ""
+var _last_goal = ""
+var _last_trial_id = ""
+var equipment: Equipment
+var action_panel: PanelContainer
+var action_flow: HBoxContainer
+var action_anchor: CenterContainer
+var action_meter: ProgressBar
+var touch_pad: GridContainer
+var touch_main_action: Button
+var touch_lamp: Button
+var touch_battery: Button
+var touch_journal: Button
+var touch_pause: Button
+var shortcut_strip: HBoxContainer
+var _action_context: Array = []
+var _title_content: VBoxContainer
+var _title_header: Label
+var _title_scene: ShaderMaterial
+var _controls_open = false
+# La portada conserva un único ciclo de intro y un único panel de estambre.
+var _studio_tween: Tween
+var _studio_callback: Callable
+var _studio_playing = false
+var _tangle_panel: PanelContainer
+var _tangle_flow: HBoxContainer
+var _tangle_touch: HBoxContainer
+var _tangle_clock: Label
+var _tangle_meter: ProgressBar
+var _tangle_slots: Array[Label] = []
+var _tangle_sequence: Array = []
+var _tangle_step = -1
+var _trial_recall: Button
+var _trial_signal_color = Color.TRANSPARENT
+
+
+# Monta una sola vez las capas permanentes y registra el redimensionado de la portada.
+func setup(controller: Node) -> void:
+	game = controller
+	layer = 10
+	serif = _font(["Georgia", "Baskerville", "DejaVu Serif", "Times New Roman"])
+	mono = _font(["Cascadia Mono", "Consolas", "Liberation Mono"])
+	sans = _font(["Segoe UI", "Noto Sans", "DejaVu Sans"])
+	canvas = Control.new()
+	canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.theme = _make_theme()
+	add_child(canvas)
+	_full(canvas)
+
+	shade = _rect(canvas, Color.BLACK)
+	vignette = _rect(canvas, Color.WHITE)
+	_vignette_style = _shader(ATMOSPHERE)
+	vignette.material = _vignette_style
+	veil = _rect(canvas, Color.BLACK)
+	veil.hide()
+
+	hud = _surface(canvas)
+	_build_hud()
+	_build_tangle()
+	overlay = _surface(canvas)
+	_build_capture()
+	_build_touch()
+	canvas.resized.connect(_layout_title)
+	canvas.resized.connect(_layout_tangle)
+
+
+# Presenta una sola vez el sello del estudio. La animación y el salto comparten la misma salida.
+func play_studio_intro(callback: Callable) -> void:
+	_clear_overlay()
+	_controls_open = false
+	overlay.show()
+	_studio_callback = callback
+	_studio_playing = true
+	var background = _rect(overlay, Color("#030816"))
+	var stage = _surface(background)
+	var brand = StudioBrand.new()
+	stage.add_child(brand)
+	_full(brand)
+	brand.show_reduced(reduced_motion)
+	brand.set_reveal(1.0 if reduced_motion else 0.0)
+	var skip_center = CenterContainer.new()
+	stage.add_child(skip_center)
+	skip_center.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	skip_center.offset_left = -116
+	skip_center.offset_right = 116
+	skip_center.offset_top = -74
+	skip_center.offset_bottom = -23
+	skip_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var skip = _button(skip_center, "Omitir · Esc", func(): finish_studio_intro())
+	skip.add_theme_stylebox_override("normal", _style(Color("#060d1f"), Color("#245b86"), Vector2(16, 7)))
+	skip.add_theme_stylebox_override("hover", _style(Color("#0b1428"), Color("#00f2fe"), Vector2(16, 7)))
+	skip.add_theme_stylebox_override("focus", _style(Color(0, 0, 0, 0), Color("#2c9ce7"), Vector2(16, 7)))
+	_focus_first(skip)
+	# La animación se mantiene dentro de la pantalla. La opción de movimiento reducido fija la marca.
+	_studio_tween = create_tween()
+	if reduced_motion:
+		_studio_tween.tween_interval(1.9)
+	else:
+		_studio_tween.tween_method(brand.set_reveal, 0.0, 1.0, 2.28).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		_studio_tween.tween_interval(0.48)
+	_studio_tween.chain().tween_property(stage, "modulate:a", 0.0, 0.25)
+	_studio_tween.chain().tween_callback(func(): finish_studio_intro())
+
+
+# Borra la intro antes de devolver el control al juego, incluso si se omite durante la animación.
+func finish_studio_intro() -> bool:
+	if not _studio_playing:
+		return false
+	var callback = _studio_callback
+	_clear_overlay()
+	if callback.is_valid():
+		callback.call()
+	return true
+
+
+# Crea una fuente del sistema con alternativas para otras plataformas.
+func _font(names: Array) -> SystemFont:
+	var font = SystemFont.new()
+	font.font_names = PackedStringArray(names)
+	return font
+
+
+# Compila el código visual y devuelve un material independiente para sus parámetros.
+func _shader(source: String) -> ShaderMaterial:
+	var shader = Shader.new()
+	shader.code = source
+	var material = ShaderMaterial.new()
+	material.shader = shader
+	return material
+
+
+# Crea un contenedor sin captura de ratón que ocupa el rectángulo de su padre.
+func _surface(parent: Node) -> Control:
+	var control = Control.new()
+	control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(control)
+	_full(control)
+	return control
+
+
+# Ancla el control a los cuatro bordes del padre.
+func _full(control: Control) -> void:
+	control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+# Crea un plano de color que nunca intercepta los clics.
+func _rect(parent: Node, color: Color) -> ColorRect:
+	var rect = ColorRect.new()
+	rect.color = color
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(rect)
+	_full(rect)
+	return rect
+
+
+# Reúne las medidas, los bordes y los márgenes internos de un panel.
+func _style(color: Color, border: Color = Color.TRANSPARENT, padding: Vector2 = Vector2(12, 8), left_width: int = 1) -> StyleBoxFlat:
+	var box = StyleBoxFlat.new()
+	box.bg_color = color
+	box.border_color = border
+	box.set_border_width_all(1)
+	box.border_width_left = left_width
+	box.content_margin_left = padding.x
+	box.content_margin_right = padding.x
+	box.content_margin_top = padding.y
+	box.content_margin_bottom = padding.y
+	return box
+
+
+# Aplica tipografía, foco y contraste comunes sin duplicar estilos por menú.
+func _make_theme() -> Theme:
+	var theme = Theme.new()
+	theme.default_font = sans
+	theme.default_font_size = 17
+	theme.set_color("font_color", "Label", INK)
+	for type in ["Button", "CheckButton", "OptionButton"]:
+		theme.set_color("font_color", type, INK)
+		theme.set_color("font_hover_color", type, Color("#fff3e9"))
+		theme.set_color("font_pressed_color", type, Color("#ffe4dc"))
+		theme.set_stylebox("normal", type, _style(Color("#21141c"), EDGE))
+		theme.set_stylebox("hover", type, _style(Color("#382028"), Color("#a66d76")))
+		theme.set_stylebox("pressed", type, _style(Color("#4e202d"), BLOOD))
+		theme.set_stylebox("focus", type, _style(Color.TRANSPARENT, THREAD))
+	theme.set_stylebox("slider", "HSlider", _style(Color("#2c1923"), EDGE, Vector2(0, 4)))
+	theme.set_stylebox("grabber_area", "HSlider", _style(Color("#964552"), Color("#b66a72"), Vector2(0, 4)))
+	theme.set_stylebox("grabber_area_highlight", "HSlider", _style(Color("#bf7076"), BLOOD, Vector2(0, 4)))
+	theme.set_stylebox("scroll", "VScrollBar", _style(Color("#24141d"), EDGE, Vector2(3, 0)))
+	theme.set_stylebox("grabber", "VScrollBar", _style(Color("#8a4c56"), EDGE, Vector2(3, 0)))
+	theme.set_stylebox("grabber_highlight", "VScrollBar", _style(Color("#bc7378"), THREAD, Vector2(3, 0)))
+	theme.set_stylebox("grabber_pressed", "VScrollBar", _style(Color("#bc7378"), BLOOD, Vector2(3, 0)))
+	theme.set_stylebox("background", "ProgressBar", _style(Color("#150a10"), EDGE, Vector2(0, 0)))
+	theme.set_stylebox("fill", "ProgressBar", _style(Color("#a54a5a"), BLOOD, Vector2(0, 0)))
+	theme.set_stylebox("panel", "PopupMenu", _style(Color("#1b1118"), Color("#8a4c56")))
+	theme.set_stylebox("hover", "PopupMenu", _style(Color("#442731"), Color("#c28887")))
+	theme.set_color("font_color", "PopupMenu", INK)
+	return theme
+
+
+# Crea un texto decorativo que se ajusta al ancho del contenedor.
+func _label(parent: Node, value: String = "", size: int = 16, color: Color = INK, font: Font = null) -> Label:
+	var label = Label.new()
+	label.text = value
+	label.add_theme_font_size_override("font_size", size)
+	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_shadow_color", Color("#0b060bd9"))
+	label.add_theme_constant_override("shadow_offset_y", 1)
+	if font != null:
+		label.add_theme_font_override("font", font)
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(label)
+	return label
+
+
+# Conecta la acción del botón y deja que el motor gestione el foco.
+func _button(parent: Node, title: String, action: Callable, primary: bool = false) -> Button:
+	var button = Button.new()
+	button.text = title
+	button.custom_minimum_size.y = 44
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if primary:
+		button.add_theme_stylebox_override("normal", _style(Color("#481d2a"), Color("#9a515c"), Vector2(15, 9), 3))
+		button.add_theme_stylebox_override("hover", _style(Color("#612636"), Color("#df9697"), Vector2(15, 9), 3))
+		button.add_theme_stylebox_override("pressed", _style(Color("#6c293c"), BLOOD, Vector2(15, 9), 3))
+	parent.add_child(button)
+	button.pressed.connect(action)
+	return button
+
+
+# Reserva espacio interior alrededor de los controles hijos.
+func _pad(parent: Node, x: int, y: int) -> MarginContainer:
+	var margin = MarginContainer.new()
+	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for side in ["left", "right"]:
+		margin.add_theme_constant_override("margin_" + side, x)
+	for side in ["top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, y)
+	parent.add_child(margin)
+	return margin
+
+
+# Ordena los elementos de arriba abajo con un espacio constante.
+func _stack(parent: Node, separation: int = 10) -> VBoxContainer:
+	var box = VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", separation)
+	parent.add_child(box)
+	return box
+
+
+# Ordena los elementos de izquierda a derecha para compartir el espacio disponible.
+func _row(parent: Node, separation: int = 10) -> HBoxContainer:
+	var box = HBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", separation)
+	parent.add_child(box)
+	return box
+
+
+# Superpone puntadas nativas sin que el dibujo intercepte el ratón.
+func _stitches(parent: Node, color: Color, margin: float = 8.0) -> void:
+	var stitch = Stitches.new()
+	stitch.color = color
+	stitch.margin = margin
+	stitch.cut = margin >= 12.0
+	stitch.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(stitch)
+	_full(stitch)
+
+
+# Pinta el fondo de un panel y delega su tamaño al contenido.
+func _frame(parent: Node, color: Color, border: Color = EDGE, pad: Vector2 = Vector2(13, 9)) -> PanelContainer:
+	var panel = PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_theme_stylebox_override("panel", _style(color, border, pad))
+	parent.add_child(panel)
+	return panel
+
+
+# Separa visualmente dos grupos de información.
+func _rule(parent: Node, color: Color = EDGE) -> void:
+	var line = HSeparator.new()
+	var style = StyleBoxLine.new()
+	style.color = color
+	line.add_theme_stylebox_override("separator", style)
+	parent.add_child(line)
+
+
+# Crea rango, equipo, indicaciones, subtítulos y retícula. Los datos se actualizan después.
