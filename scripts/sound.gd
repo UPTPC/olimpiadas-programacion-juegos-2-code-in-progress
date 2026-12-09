@@ -69,3 +69,37 @@ func pressure(amount: float) -> void:
 		resonance.volume_db = volume
 
 ## Detiene los efectos situados y centrados durante una transición.
+func stop_effects() -> void:
+	for voice in spatial:
+		voice.stop()
+	for voice in centered:
+		voice.stop()
+
+## Busca una muestra y aplica el nivel del efecto antes de reproducirla.
+func play(kind: String, at: Variant = null, gain: float = 0.0) -> void:
+	if not sounds.has(kind):
+		return
+	_play_stream(sounds[kind], at, LEVELS.get(kind, -3.0) + gain, randf_range(0.9, 1.1) if kind == "drip" else 1.0)
+
+## Genera una pareja de pisadas por superficie y la conserva para otras pisadas.
+func footstep(kind: String, surface: String, at: Variant = null, gain: float = 0.0) -> void:
+	var variants = footsteps.get(kind + ":" + surface)
+	if variants == null:
+		variants = [Design.footfall(kind, surface, 0), Design.footfall(kind, surface, 1)]
+		footsteps[kind + ":" + surface] = variants
+	_play_stream(variants[randi_range(0, 1)], at, LEVELS.get(kind, -3.0) + gain, randf_range(0.93, 1.08))
+
+## Reutiliza un reproductor centrado o tridimensional según la posición del sonido.
+func _play_stream(stream: AudioStream, at: Variant, gain: float, pitch: float) -> void:
+	var voice: Node
+	if at is Vector3:
+		voice = spatial[index]
+		index = (index + 1) % spatial.size()
+		voice.global_position = at
+	else:
+		voice = centered[center_index]
+		center_index = (center_index + 1) % centered.size()
+	voice.stream = stream
+	voice.volume_db = gain
+	voice.pitch_scale = pitch
+	voice.play()
