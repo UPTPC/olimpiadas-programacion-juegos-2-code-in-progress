@@ -554,3 +554,278 @@ func _rule(parent: Node, color: Color = EDGE) -> void:
 
 
 # Crea rango, equipo, indicaciones, subtítulos y retícula. Los datos se actualizan después.
+func _build_hud() -> void:
+	top_board = _frame(hud, Color("#130b13ed"), Color("#71404a"), Vector2(9, 8))
+	top_board.offset_left = 22
+	top_board.offset_top = 19
+	top_board.offset_right = 390
+	var top_rows = _stack(top_board, 6)
+	status_row = HFlowContainer.new()
+	status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status_row.add_theme_constant_override("h_separation", 5)
+	status_row.add_theme_constant_override("v_separation", 5)
+	top_rows.add_child(status_row)
+	for index in range(8):
+		var chip = _frame(status_row, Color("#251620"), Color("#54313c"), Vector2(9, 4))
+		var value = _label(chip, "", 13, THREAD, mono)
+		value.autowrap_mode = TextServer.AUTOWRAP_OFF
+		status_chips.append(chip)
+		status_values.append(value)
+		chip.hide()
+	objective = _label(top_rows, "", 16, INK)
+	objective.add_theme_constant_override("line_spacing", 3)
+
+	equipment = Equipment.new()
+	equipment.typeface = mono
+	equipment.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(equipment)
+	equipment.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	equipment.offset_left = -252
+	equipment.offset_right = -20
+	equipment.offset_top = 19
+	equipment.offset_bottom = 162
+	equipment.hide()
+
+	action_anchor = CenterContainer.new()
+	action_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(action_anchor)
+	_position_actions("")
+	action_panel = _frame(action_anchor, Color("#180e18ed"), Color("#995866"), Vector2(10, 7))
+	var actions = _stack(action_panel, 5)
+	action_flow = _row(actions, 12)
+	action_meter = ProgressBar.new()
+	action_meter.show_percentage = false
+	action_meter.max_value = 1.0
+	action_meter.step = 0.005
+	action_meter.custom_minimum_size.y = 4
+	action_meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	actions.add_child(action_meter)
+	action_meter.hide()
+	action_anchor.hide()
+
+	var shortcut_area = _surface(hud)
+	shortcut_area.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	shortcut_area.offset_left = -222
+	shortcut_area.offset_right = -22
+	shortcut_area.offset_top = -54
+	shortcut_area.offset_bottom = -16
+	shortcut_strip = _row(shortcut_area, 12)
+	_full(shortcut_strip)
+	shortcut_strip.alignment = BoxContainer.ALIGNMENT_END
+	_binding(shortcut_strip, "J", "Registro")
+	_binding(shortcut_strip, "Esc", "Pausa")
+	shortcut_strip.hide()
+
+	var foot = _surface(hud)
+	foot.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	foot.offset_left = -420
+	foot.offset_right = 420
+	foot.offset_top = -145
+	foot.offset_bottom = -22
+	var lines = _stack(foot, 4)
+	_full(lines)
+	lines.alignment = BoxContainer.ALIGNMENT_END
+	status = _label(lines, "", 17, INK)
+	caption = _label(lines, "", 15, BLOOD, mono)
+	for label in [caption, status]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.add_theme_constant_override("outline_size", 4)
+		label.add_theme_color_override("font_outline_color", Color("#080509"))
+
+	crosshair = Reticle.new()
+	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(crosshair)
+	crosshair.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	crosshair.offset_left = -16
+	crosshair.offset_top = -16
+	crosshair.offset_right = 16
+	crosshair.offset_bottom = 16
+	_build_trial()
+
+
+# Recoloca las ayudas al pie durante un ritual o recuerdo para despejar el objeto de interés.
+func _position_actions(mode: String) -> void:
+	var contextual_bottom = mode in ["knots", "roller", "seam", "echo"]
+	action_anchor.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM if contextual_bottom else Control.PRESET_CENTER)
+	action_anchor.offset_left = -270
+	action_anchor.offset_right = 270
+	action_anchor.offset_top = -166 if mode == "echo" else -128 if contextual_bottom else 30
+	action_anchor.offset_bottom = -114 if mode == "echo" else -78 if contextual_bottom else 80
+
+
+# Muestra la secuencia de estambre con casillas fijas. El teclado y los botones táctiles comparten entrada.
+func _build_tangle() -> void:
+	var center = CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	center.offset_left = -278
+	center.offset_right = 278
+	center.offset_top = -266
+	center.offset_bottom = -102
+	_tangle_panel = _frame(center, Color("#120f18f2"), Color("#995c73"), Vector2(14, 12))
+	_layout_tangle()
+	var body = _stack(_tangle_panel, 8)
+	var heading = _row(body, 10)
+	var label = _label(heading, "Estambre enredado", 24, INK, serif)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_tangle_clock = _label(heading, "", 16, THREAD, mono)
+	_tangle_clock.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_tangle_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_tangle_clock.custom_minimum_size.x = 62.0
+	_tangle_clock.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_label(body, "Sigue los nudos en orden para liberar tus manos.", 15, MUTED)
+	_tangle_flow = _row(body, 6)
+	_tangle_flow.alignment = BoxContainer.ALIGNMENT_CENTER
+	_tangle_meter = ProgressBar.new()
+	_tangle_meter.show_percentage = false
+	_tangle_meter.max_value = 1.0
+	_tangle_meter.step = 0.01
+	_tangle_meter.custom_minimum_size.y = 5
+	_tangle_meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	body.add_child(_tangle_meter)
+	_tangle_touch = _row(body, 7)
+	for key in ["1", "2", "3"]:
+		var button = _button(_tangle_touch, key, func(): game.disentangle_input(key), true)
+		button.custom_minimum_size = Vector2(46, 39)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.focus_mode = Control.FOCUS_NONE
+	_tangle_panel.hide()
+
+# Mantiene espacio para los mandos y evita que se corte el título en ventanas estrechas.
+func _layout_tangle() -> void:
+	if is_instance_valid(_tangle_panel):
+		_tangle_panel.custom_minimum_size.x = clampf(canvas.size.x - 30.0, 290.0, 390.0)
+
+
+# Solo vuelve a construir las teclas si cambia el patrón. El reloj se actualiza por separado.
+func _render_tangle(context: Dictionary, touch: bool) -> void:
+	_tangle_panel.show()
+	_tangle_touch.visible = touch
+	var sequence: Array = Array(context.get("sequence", []))
+	var step = clampi(int(context.get("step", 0)), 0, sequence.size())
+	if sequence != _tangle_sequence:
+		_tangle_sequence = sequence.duplicate()
+		_tangle_step = -1
+		for child in _tangle_flow.get_children():
+			_tangle_flow.remove_child(child)
+			child.queue_free()
+		_tangle_slots.clear()
+		for command in sequence:
+			_tangle_slots.append(_keycap(_tangle_flow, str(command), THREAD))
+	if step != _tangle_step:
+		_tangle_step = step
+		for index in _tangle_slots.size():
+			var slot = _tangle_slots[index]
+			slot.text = "✓" if index < step else "› %s" % sequence[index] if index == step else str(sequence[index])
+			var color = Color.WHITE if contrast else STUDIO_INK if index < step else Color("#ffc096") if index == step else MUTED
+			slot.add_theme_color_override("font_color", color)
+	var seconds = maxf(0.0, float(context.get("remaining", context.get("seconds", 0.0))))
+	var length = maxf(0.10, float(context.get("duration", 1.0)))
+	var clock_text = "%.1f s" % seconds
+	if _tangle_clock.text != clock_text:
+		_tangle_clock.text = clock_text
+	_tangle_meter.value = clampf(seconds / length, 0.0, 1.0)
+
+
+# Dibuja la representación de una tecla sin convertirla en un botón.
+func _keycap(parent: Node, key: String, accent: Color = THREAD) -> Label:
+	var panel = _frame(parent, Color("#362732"), accent.darkened(0.50), Vector2(7, 3))
+	panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	var label = _label(panel, key, 13, Color.WHITE if contrast else accent.lightened(0.17), mono)
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.custom_minimum_size.x = 12.0
+	return label
+
+
+# Une una tecla y el verbo de su acción para que se lean como una sola ayuda.
+func _binding(parent: Node, key: String, label: String, emphasized: bool = false) -> void:
+	var row = _row(parent, 7)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	if not key.is_empty():
+		_keycap(row, key, Color("#efb991") if emphasized else THREAD)
+	var name = _label(row, label, 17 if emphasized else 13, Color.WHITE if contrast else INK if emphasized else MUTED)
+	name.autowrap_mode = TextServer.AUTOWRAP_OFF
+	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+
+
+# Prepara la tarjeta común de ritual con progreso, señal visual y respuesta a la acción.
+func _build_trial() -> void:
+	trial_box = _frame(hud, Color("#1a1019f9"), Color("#8a4957"), Vector2(17, 13))
+	trial_box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM)
+	trial_box.offset_left = -295
+	trial_box.offset_right = 295
+	trial_box.offset_top = -246
+	trial_box.offset_bottom = -154
+	trial_box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	var contents = _stack(trial_box, 7)
+	var heading = _row(contents, 10)
+	trial_title = _label(heading, "", 25, INK, serif)
+	trial_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trial_meter = _label(heading, "", 15, THREAD, mono)
+	trial_meter.autowrap_mode = TextServer.AUTOWRAP_OFF
+	trial_meter.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	trial_hint = _label(contents, "", 16, MUTED)
+	trial_progress = ProgressBar.new()
+	trial_progress.show_percentage = false
+	trial_progress.max_value = 1.0
+	trial_progress.step = 0.001
+	trial_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	trial_progress.custom_minimum_size.y = 8
+	contents.add_child(trial_progress)
+	trial_signal = _row(contents, 10)
+	trial_mark = _label(trial_signal, "", 23, THREAD, mono)
+	trial_mark.custom_minimum_size.x = 34
+	trial_mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	trial_mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	trial_pulse = _label(trial_signal, "", 15, THREAD, mono)
+	trial_pulse.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	trial_pulse.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	trial_feedback = _label(contents, "", 16, INK)
+	trial_actions = _row(contents, 6)
+	trial_box.hide()
+
+
+# Enlaza movimiento y acciones táctiles con las funciones que ya usa la partida.
+func _build_touch() -> void:
+	touch_controls = _surface(canvas)
+	touch_controls.modulate.a = 0.85
+	touch_pad = GridContainer.new()
+	touch_pad.columns = 3
+	touch_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	touch_controls.add_child(touch_pad)
+	touch_pad.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	touch_pad.offset_left = 20
+	touch_pad.offset_top = -131
+	for direction in [Vector2.ZERO, Vector2.UP, Vector2.ZERO, Vector2.LEFT, Vector2.DOWN, Vector2.RIGHT]:
+		if direction == Vector2.ZERO:
+			touch_pad.add_child(Control.new())
+			continue
+		var mark = {Vector2.UP:"▲", Vector2.LEFT:"◀", Vector2.DOWN:"▼", Vector2.RIGHT:"▶"}[direction]
+		var button = _button(touch_pad, mark, func(): pass)
+		button.custom_minimum_size = Vector2(48, 48)
+		button.focus_mode = Control.FOCUS_NONE
+		button.button_down.connect(func(): game.touch_move(direction, true))
+		button.button_up.connect(func(): game.touch_move(direction, false))
+	var actions = _stack(touch_controls, 5)
+	actions.alignment = BoxContainer.ALIGNMENT_END
+	actions.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	actions.offset_left = -154
+	actions.offset_right = -17
+	actions.offset_top = -259
+	actions.offset_bottom = -16
+	touch_main_action = _button(actions, "Interactuar", func(): pass, true)
+	touch_main_action.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	touch_main_action.button_down.connect(func(): game.touch_use(true))
+	touch_main_action.button_up.connect(func(): game.touch_use(false))
+	touch_lamp = _button(actions, "Linterna", game.toggle_lamp)
+	touch_battery = _button(actions, "Poner pila", func(): game.use_battery())
+	touch_journal = _button(actions, "Registro", game.open_journal)
+	touch_pause = _button(actions, "Pausa", game.toggle_pause)
+	for button in [touch_main_action, touch_lamp, touch_battery, touch_journal, touch_pause]:
+		button.focus_mode = Control.FOCUS_NONE
+
+
+# Monta el subtítulo y el salto de escena sin poner un modal sobre la criatura.
