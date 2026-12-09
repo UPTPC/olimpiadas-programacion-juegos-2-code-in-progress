@@ -199,3 +199,94 @@ static func _create_puzzles(random: RandomNumberGenerator) -> Array:
 
 
 # Baraja las placas con la semilla de la partida. Si quedan idénticas, rota una posición.
+static func _order_doors(doors: Array, previous: Array, random: RandomNumberGenerator) -> Array:
+	var ordered = doors.duplicate()
+	for index in range(ordered.size() - 1, 0, -1):
+		var other = random.randi_range(0, index)
+		var saved = ordered[index]
+		ordered[index] = ordered[other]
+		ordered[other] = saved
+	if ordered.size() > 1 and ordered == previous:
+		ordered.push_back(ordered.pop_front())
+	return ordered
+
+
+# Al entrar en una prueba, la geometría ya muestra las puertas del ala siguiente.
+static func _wing_index(run: Dictionary) -> int:
+	return run.keys.size() + int(run.phase == "key")
+
+
+# Reconstruye los datos visibles de una sala y distingue la llave pendiente de la pista siguiente.
+static func _update_room(run: Dictionary, change_layout: bool = true) -> void:
+	if change_layout:
+		run.variant = (run.variant + run.random.randi_range(1, VARIANT_COUNT - 1)) % VARIANT_COUNT
+		run.revision += 1
+	var index = _wing_index(run)
+	var puzzle = run.puzzles[index] if index < run.puzzles.size() else {}
+	run.key = run.puzzles[run.keys.size()].engraving if run.phase == "key" else null
+	run.clue = puzzle.get("clue")
+	run.doors = _order_doors(puzzle.get("doors", [EXIT]), run.doors, run.random)
+
+
+# Acumula experiencia y reserva de batería solo al cruzar un umbral de rango.
+static func _award(run: Dictionary, amount: int) -> void:
+	var previous = run.xp
+	run.xp += amount
+	for level in LEVELS:
+		if previous < level.xp and run.xp >= level.xp:
+			run.rewardBattery += level.battery
+
+
+# Valida la acción de puerta antes de permutar el ala o terminar la campaña.
+static func cross_door(run: Dictionary, id: String) -> String:
+	if run.phase == "key" or run.phase == "won":
+		return "blocked"
+	if not run.doors.any(func(door): return door.id == id):
+		return "blocked"
+	if run.phase == "exit":
+		run.phase = "won"
+		_award(run, 45)
+		return "won"
+	if id == run.puzzles[run.keys.size()].answer:
+		run.phase = "key"
+		_update_room(run)
+		return "correct"
+	_update_room(run)
+	return "wrong"
+
+
+# Entrega el grabado si el ritual acabó, registra el avance y libera la siguiente puerta.
+static func take_key(run: Dictionary) -> Variant:
+	if run.phase != "key" or run.trial == null or not run.trial.complete:
+		return null
+	var engraving = run.key
+	run.keys.push_back(engraving)
+	_award(run, 30 + (run.keys.size() - 1) * 6)
+	run.key = null
+	run.trial = null
+	run.phase = "exit" if run.keys.size() == run.puzzles.size() else "puzzle"
+	return engraving
+
+
+# Prepara para el HUD el rango alcanzado y la experiencia del siguiente.
+static func get_progress(run: Dictionary) -> Dictionary:
+	var rank = 0
+	for index in range(LEVELS.size()):
+		if run.xp >= LEVELS[index].xp:
+			rank = index
+	return {
+		"xp": run.xp,
+		"level": rank + 1,
+		"title": LEVELS[rank].title,
+		"nextXp": LEVELS[rank + 1].xp if rank + 1 < LEVELS.size() else null,
+	}
+
+
+# Transfiere la reserva pendiente al inventario una sola vez.
+static func claim_rewards(run: Dictionary) -> int:
+	var battery = run.rewardBattery
+	run.rewardBattery = 0
+	return battery
+
+
+# Devuelve el documento disponible del ala y su lectura según la rama elegida.
