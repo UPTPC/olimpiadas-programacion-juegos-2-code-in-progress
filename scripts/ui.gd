@@ -1262,3 +1262,139 @@ func _clear_overlay() -> void:
 
 
 # Monta la tarjeta compartida por pausa, registro, ajustes, controles y desenlaces.
+func new_card(title: String, subtitle: String = "") -> VBoxContainer:
+	_clear_overlay()
+	_controls_open = false
+	_background(false)
+
+	var center = CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(center)
+	_full(center)
+	var display_width = maxf(300, canvas.size.x)
+	var margin = 42.0 if display_width > 680.0 else 20.0
+	var accent = Color("#944b59") if screen not in ["journal", "settings"] else Color("#78584f") if screen == "journal" else Color("#665062")
+	var panel = _frame(center, Color("#160e17"), accent, Vector2(9, 9))
+	panel.custom_minimum_size.x = minf(698.0, display_width - margin)
+	card = _stack(_pad(panel, 25, 20), 10)
+	var header = _label(card, title, 37, INK, serif)
+	header.add_theme_constant_override("line_spacing", -3)
+	if not subtitle.is_empty():
+		var detail = _label(card, subtitle, 16, THREAD, sans)
+		detail.add_theme_constant_override("line_spacing", 2)
+	_rule(card, accent.darkened(0.1))
+	_stitches(panel, accent.lightened(0.13), 5.0)
+	return card
+
+
+# Añade un bloque de título y cuerpo al registro.
+func article(parent: Node, title: String, text: String) -> void:
+	var page = _frame(parent, Color("#21161e"), Color("#67463f"), Vector2(14, 11))
+	page.add_theme_stylebox_override("panel", _style(Color("#21161e"), Color("#775047"), Vector2(14, 11), 3))
+	var contents = _stack(page, 5)
+	_label(contents, title, 22, THREAD, serif)
+	var body = _label(contents, text, 17, INK)
+	body.add_theme_constant_override("line_spacing", 3)
+
+
+# Limita la altura para mantener visibles los botones de salida.
+func scroll(parent: Node) -> VBoxContainer:
+	var pane = ScrollContainer.new()
+	var limit = clampf(canvas.size.y - (303.0 if screen == "journal" else 275.0), 132.0, 390.0)
+	pane.custom_minimum_size.y = 132.0
+	pane.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	pane.follow_focus = true
+	parent.add_child(pane)
+	var contents = _stack(pane, 9)
+	contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	contents.minimum_size_changed.connect(func(): pane.custom_minimum_size.y = clampf(contents.get_combined_minimum_size().y + 4.0, 132.0, limit))
+	return contents
+
+
+# Enlaza un valor numérico de ajustes con su acción.
+func slider(parent: Node, label: String, value: float, minimum: float, maximum: float, action: Callable) -> void:
+	var line = _row(_frame(parent, Color("#21161e"), Color("#59404a"), Vector2(12, 7)), 11)
+	var title = _label(line, label, 17, INK)
+	title.custom_minimum_size.x = 132
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var bar = HSlider.new()
+	bar.min_value = minimum
+	bar.max_value = maximum
+	bar.step = 1
+	bar.value = value
+	bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(bar)
+	var reading = _label(line, "%d" % roundi(value), 16, THREAD, mono)
+	reading.custom_minimum_size.x = 35
+	reading.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	reading.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	bar.value_changed.connect(func(next): reading.text = "%d" % roundi(next))
+	bar.value_changed.connect(action)
+
+
+# Establece el valor inicial del ajuste antes de conectar su señal.
+func toggle(parent: Node, title: String, value: bool, action: Callable) -> void:
+	var button = CheckButton.new()
+	button.text = title
+	button.button_pressed = value
+	button.custom_minimum_size.y = 42
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	parent.add_child(button)
+	button.toggled.connect(action)
+
+
+# Construye una selección de opciones y conecta los cambios posteriores.
+func select(parent: Node, title: String, items: Array, value: int, action: Callable) -> void:
+	var line = _row(_frame(parent, Color("#21161e"), Color("#59404a"), Vector2(12, 7)), 11)
+	var label = _label(line, title, 17, INK)
+	label.custom_minimum_size.x = 132
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	var options = OptionButton.new()
+	options.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for item in items:
+		options.add_item(item)
+	options.select(clampi(value, 0, items.size() - 1))
+	options.item_selected.connect(action)
+	line.add_child(options)
+
+
+# Añade una elección con una descripción de lo que ocurrirá al seleccionarla.
+func choice(parent: Node, title: String, description: String, action: Callable, primary: bool = false) -> Button:
+	var item = _frame(parent, Color("#24141e") if primary else Color("#1e141d"), Color("#79464e") if primary else EDGE, Vector2(11, 9))
+	var body = _stack(item, 5)
+	var button = _button(body, title, action, primary)
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_label(body, description, 16, MUTED)
+	_focus_first(button)
+	return button
+
+
+# Activa el estilo principal para la primera opción relevante del modal.
+func menu_button(parent: Node, title: String, action: Callable) -> Button:
+	var primary = _first_button == null and screen in ["menu", "pause", "ending", "won"]
+	var button = _button(parent, title, action, primary)
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_focus_first(button)
+	return button
+
+
+# Solicita el foco cuando el control ya está dentro del árbol de nodos.
+func _focus_first(button: Button) -> void:
+	if _first_button != null:
+		return
+	_first_button = button
+	_apply_initial_focus.call_deferred(button)
+
+
+# Valida que el panel siga visible antes de entregar el foco solicitado.
+func _apply_initial_focus(button: Button) -> void:
+	if is_instance_valid(button) and button == _first_button and button.is_inside_tree() and button.is_visible_in_tree():
+		button.grab_focus()
+
+
+# Adapta el texto al contexto del menú y distingue las referencias de control.
+func paragraph(parent: Node, text: String) -> void:
+	var controls = text.begins_with("WASD") or text.begins_with("F luz")
+	var label = _label(parent, text, 14 if controls else 18 if screen in ["menu", "won"] else 17, THREAD if controls else MUTED, mono if controls else sans)
+	label.add_theme_constant_override("line_spacing", 3)
