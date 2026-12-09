@@ -105,3 +105,81 @@ func _preview_run() -> Dictionary:
 	return {"variant": variante, "doors": doors, "keys": keys, "trial": trial, "blackout": false, "phase": "key" if trial != null else "puzzle"}
 
 ## Elige luces diferentes para maqueta, linterna y captura.
+func _setup_lighting() -> void:
+	var world = WorldEnvironment.new()
+	var environment = Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color("#1c1117") if vista == 0 else Color("#090509")
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color("#b09890")
+	environment.ambient_light_energy = 0.46 if vista == 0 else 0.02
+	world.environment = environment
+	_generated.add_child(world)
+	if vista == 0:
+		var lamp = DirectionalLight3D.new()
+		lamp.light_color = Color("#ead7ba")
+		lamp.light_energy = 1.18
+		lamp.rotation_degrees = Vector3(-56, -32, 0)
+		_generated.add_child(lamp)
+		return
+	if vista == 1:
+		var beam = SpotLight3D.new()
+		beam.light_color = Color("#eadbb1")
+		beam.light_energy = 4.9
+		beam.spot_angle = 37
+		beam.spot_range = 20.0
+		beam.spot_angle_attenuation = 1.30
+		_generated.add_child(beam)
+		beam.position = _hotel.spawn + Vector3.UP * 1.6
+		beam.rotation = Vector3(-0.035, _hotel.yaw, 0.0)
+		beam.shadow_enabled = true
+		return
+	_warm = _fill(Color("#f0c6a1"), Vector3(-0.52, 0.46, -0.58))
+	_cold = _fill(Color("#c45156"), Vector3(0.46, -0.35, -1.24))
+
+## Crea una luz de apoyo para visualizar la postura de captura.
+func _fill(color: Color, offset: Vector3) -> OmniLight3D:
+	var light = OmniLight3D.new()
+	light.set_meta("capture_offset", offset)
+	light.light_color = color
+	light.omni_range = 4.8
+	light.omni_attenuation = 1.4
+	_generated.add_child(light)
+	return light
+
+## Aplica el instante de cámara, luces y criatura elegido en el Inspector.
+func _capture_pose() -> void:
+	var beat: float = instante_de_captura
+	var shot: Dictionary = _film.frame(beat)
+	_film.apply_view(_camera, _hotel, _origin, _yaw, shot)
+	_creature.pose_capture(_origin, beat * Film.FULL_DURATION, Film.FULL_DURATION)
+	_warm.position = _camera.transform * _warm.get_meta("capture_offset")
+	_cold.position = _camera.transform * _cold.get_meta("capture_offset")
+	_warm.light_energy = shot.light.x
+	_cold.light_energy = shot.light.y
+
+## Alinea la cámara del editor con la cámara de previsualización.
+func _focus_view() -> void:
+	if not Engine.is_editor_hint() or not is_instance_valid(_camera):
+		return
+	var editor_viewport = EditorInterface.get_editor_viewport_3d(0)
+	if editor_viewport != null and editor_viewport.get_camera_3d() != null:
+		editor_viewport.get_camera_3d().global_transform = _camera.global_transform
+
+## Selecciona el modo de captura antes de iniciar la reproducción.
+func _play_capture() -> void:
+	if not Engine.is_editor_hint():
+		return
+	if vista != 2:
+		vista = 2
+		_start_playback.call_deferred()
+	else:
+		_start_playback()
+
+## Anima el instante de previsualización entre el principio y el fin.
+func _start_playback() -> void:
+	if _playback != null and _playback.is_running():
+		_playback.kill()
+	instante_de_captura = 0.0
+	_playback = create_tween()
+	_playback.tween_property(self, "instante_de_captura", 1.0, Film.FULL_DURATION)
