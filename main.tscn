@@ -1,0 +1,16 @@
+[gd_scene format=3 uid="uid://nlwpb1i4721a"]
+
+[ext_resource type="Script" uid="uid://bexxflm7fn8kx" path="res://scripts/game.gd" id="1"]
+[ext_resource type="Script" uid="uid://bak2gnfeq7sc0" path="res://scripts/editor_preview.gd" id="2"]
+
+[node name="DeversoriaTristia" type="Node3D" unique_id=1525080597]
+script = ExtResource("1")
+
+[node name="VistaPrevia" type="Node3D" parent="." unique_id=218595487]
+script = ExtResource("2")
+
+[node name="CamaraDePrevisualizacion" type="Camera3D" parent="VistaPrevia" unique_id=1089062370]
+transform = Transform3D(0.8297637, -0.30318323, 0.46858528, 0, 0.8395857, 0.54322726, -0.5581149, -0.45075026, 0.6966578, 10.5, 13.5, 12.8)
+fov = 70.0
+near = 0.04
+far = 44.0
