@@ -574,3 +574,93 @@ func _select_goal(light_on: bool) -> Variant:
 
 # Sin contexto se conserva la simulación aislada de oído y las pruebas del
 # componente. La partida añade cámara, detección de espalda y ataques.
+func tick(delta: float, player_pos: Vector3, illuminated: bool, blackout: bool = false, light_on: bool = true, context: Dictionary = {}) -> bool:
+	if not is_instance_valid(_hotel):
+		return false
+	clock += delta
+	moving = false
+	tactic = ""
+	var director = not context.is_empty()
+	var flat_player = _flat(player_pos)
+	var forward: Vector3 = _flat(context.get("camera_forward", Vector3.FORWARD)).normalized()
+	if forward.is_zero_approx():
+		forward = Vector3.FORWARD
+	var visible_to_camera: bool = context.get("camera_visible", false)
+	if director:
+		var range_sq = position.distance_squared_to(flat_player)
+		# En varias salas las mismas trazas de suelo resuelven visión y navegación.
+		_observe_player(flat_player, light_on and not blackout)
+		_finish_visual_track()
+		_front_watch = _front_watch + delta if visible_to_camera else 0.0
+		_update_illusion(flat_player, forward, visible_to_camera and light_on, range_sq, context.get("reduced_motion", false))
+		if clock >= grace and _try_yarn(delta, flat_player, forward, visible_to_camera, context.get("entangled", false)):
+			return false
+	if illuminated or visible_to_camera:
+		_watched_at = clock
+		_distracted = true
+		if clock < _cover_until:
+			# Conserva la retirada pendiente mientras la mirada la inmoviliza.
+			_cover_until += delta
+		mode = "frozen"
+		return false
+	var goal: Variant = null
+	if director and clock < _cover_until:
+		mode = "retreat"
+		tactic = "cover"
+		goal = _cover
+	elif director and clock <= _seen_until:
+		goal = _pursuit_goal(forward)
+		mode = "pursuit"
+		tactic = "flank" if _flank != null and goal == _flank else "stalk"
+	else:
+		goal = _select_goal(light_on)
+	var speed: float = SPEED[mode] + _progress * 0.045 + (0.10 if _hard else 0.0) + (0.17 if blackout else 0.0) - _relief * 0.025
+	if tactic == "stalk" and mode != "pursuit":
+		speed *= 0.76
+	if goal != null and clock >= grace:
+		_move_toward(goal, delta * speed)
+	elif tactic == "listen":
+		var target: Vector3 = _sound.point if not _sound.is_empty() else _sweep.center
+		var heading = _flat(target - position)
+		if heading.length_squared() > 0.053:
+			rotation.y = lerp_angle(rotation.y, atan2(heading.x, heading.z), minf(1.0, delta * 3.4))
+	var distance = position.distance_to(flat_player)
+	_pose_elapsed += delta
+	if distance <= 16.0 or _pose_elapsed >= 0.052:
+		_walk_pose(_pose_elapsed, distance, blackout or not light_on)
+		_pose_elapsed = 0.0
+	var capture_distance = 0.59 if director and ((position - flat_player).dot(forward) < 0.0 or not light_on) else 0.49
+	return mode != "retreat" and clock >= grace and distance < capture_distance and _hotel.clear_path(position, flat_player)
+
+# Reutiliza la comprobación de paso directo y la ruta hasta que se desplacen
+# lo suficiente el objetivo o la criatura. El paso final valida colisión.
+func _move_toward(goal: Vector3, step: float) -> void:
+	var target = goal
+	if _route_goal == null or _route_origin.distance_squared_to(position) > 0.0576 or goal.distance_squared_to(_route_goal) > 0.04:
+		_route_visible = _hotel.clear_path(position, goal, 0.26)
+		_route_origin = position
+		_route_goal = goal
+	if not _route_visible:
+		var changed = _planned_goal == null or goal.distance_to(_planned_goal) > 0.65
+		if clock >= _replan_at or (changed and clock >= _replan_at - 0.35):
+			_route.assign(_hotel.path(position, goal))
+			_planned_goal = goal
+			_replan_at = clock + 0.58
+		if not _route.is_empty() and position.distance_to(_route[0]) < 0.14:
+			_route.pop_front()
+		if _route.is_empty():
+			return
+		target = _route[0]
+	var heading = _flat(target - position)
+	var next = position.move_toward(position + heading, step)
+	if next.distance_squared_to(position) < 0.000004 or not _hotel.walkable(next, 0.26):
+		_route_goal = null
+		_replan_at = minf(_replan_at, clock + 0.12)
+		if mode == "patrol" and _route.is_empty():
+			_patrol_goal = null
+		return
+	position = next
+	rotation.y = lerp_angle(rotation.y, atan2(heading.x, heading.z), minf(1.0, step * 11.0))
+	moving = true
+
+# Crea color y relieve a partir de dos fibras cruzadas y un moteado estable.
