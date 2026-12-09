@@ -963,3 +963,208 @@ func _collect_reserve() -> void:
 	reserve += Rules.claim_rewards(run)
 
 ## Reúne pistas útiles, archivos y las escenas disponibles para volver a ver.
+func open_journal() -> void:
+	if screen not in ["playing", "journal"]:
+		return
+	_set_screen("journal")
+	var card = ui.new_card("Registro", "Llaves grabadas · " + " / ".join(run.keys) if not run.keys.is_empty() else "Aún no tienes llaves.")
+	var contents = ui.scroll(card)
+	var numbers = journal.keys()
+	numbers.sort()
+	numbers.reverse()
+	if numbers.is_empty():
+		ui.paragraph(contents, "Lee las notas que deja el hotel para guardar las pistas.")
+	for number in numbers:
+		var entry = journal[number]
+		ui.article(contents, entry.title, entry.body)
+	if not run.echoes_seen.is_empty():
+		for chapter in run.echoes_seen:
+			ui.menu_button(contents, "Volver a ver · " + MemoryEcho.ECHOES[chapter].title, replay_echo.bind(chapter))
+	for entry in run.archive.entries:
+		ui.article(contents, entry.title, entry.body)
+	if not run.archive.entries.is_empty() and run.archive.branch == null:
+		ui.menu_button(contents, "Investigar los testimonios", choose_archive.bind("investigate"))
+		ui.menu_button(contents, "Restaurar el circuito auxiliar", choose_archive.bind("restore"))
+	if run.archive.completed:
+		ui.article(contents, "Archivo de los ausentes", run.archive.ending)
+	var hint = Rules.get_archive_hint(run)
+	if hint != null:
+		ui.article(contents, "Pista del archivo", hint)
+	ui.menu_button(card, "Cerrar registro", _set_screen.bind("playing"))
+
+## Guarda la decisión del archivo y reproduce la escena de esa ruta.
+func choose_archive(branch: String) -> void:
+	if Rules.choose_archive_branch(run, branch):
+		_collect_reserve()
+		_play_echo(5 if branch == "investigate" else 6, _stage_near_player(), "journal")
+
+## Muestra un recuerdo ya encontrado y restaura el registro al acabar.
+func replay_echo(chapter: int) -> void:
+	if screen == "journal" and run.echoes_seen.has(chapter):
+		_play_echo(chapter, _stage_near_player(), "journal")
+
+## Ofrece las dos decisiones de identidad antes de registrar el final de campaña.
+func open_ending() -> void:
+	_set_screen("ending")
+	var card = ui.new_card("Una sola etiqueta", "Hay dos fichas con tu nombre bajo el cristal del vestíbulo.")
+	for choice in ["retain", "cede"]:
+		var ending = Rules.ENDINGS[choice]
+		ui.choice(card, ending.button, ending.desc, choose_ending.bind(choice), choice == "retain")
+	ui.menu_button(card, "Volver al pasillo", _set_screen.bind("playing"))
+
+## Registra la elección y la dramatiza con las figuras y la etiqueta.
+func choose_ending(choice: String) -> void:
+	if not Rules.choose_ending(run, choice):
+		return
+	_collect_reserve()
+	threat.hide()
+	echo_result = choice
+	_play_echo(3 if choice == "retain" else 4, _stage_near_player(), "won")
+
+## Muestra las estadísticas después de la escena del desenlace.
+func _show_ending_result(choice: String) -> void:
+	_set_screen("won")
+	sound.play("key")
+	var ending = Rules.ENDINGS[choice]
+	var card = ui.new_card(ending.title, "Deversoria-Tristia")
+	var timer = "%02d:%02d" % [floori(elapsed / 60.0), int(elapsed) % 60]
+	ui.paragraph(card, "%s · %s XP · %s capturas · %s desvíos" % [timer, run.xp, captures, reroutes])
+	ui.menu_button(card, "Volver al menú", show_menu)
+
+## Busca un encuadre transitable y prepara el agarre desde la orientación del jugador.
+func start_capture() -> void:
+	if screen != "playing":
+		return
+	leave_trial()
+	yarn.reset()
+	capture_elapsed = 0.0
+	capture_duration = Film.REDUCED_DURATION if prefs.reduced else Film.FULL_DURATION
+	capture_stage = -1
+	capture_origin_yaw = yaw
+	var direction = threat.position - location
+	capture_yaw = yaw if direction.length_squared() < 0.05 else atan2(-direction.x, -direction.z)
+	for turn in [0.0, 0.46, -0.46, 0.92, -0.92, PI * 0.5, -PI * 0.5, PI]:
+		var bearing = capture_yaw + turn
+		var stage_point = location + Vector3(-sin(bearing), 0, -cos(bearing)) * 1.48
+		if hotel.walkable(stage_point, 0.20) and hotel.clear_path(location, stage_point):
+			threat.position = stage_point
+			capture_yaw = bearing
+			break
+	sound.stop_effects()
+	threat.begin_capture(camera, run.repairs)
+	ui.capture_caption.text = "La Descosida te alcanzó."
+	_set_screen("capture")
+	_update_capture(0.0)
+
+## Sincroniza cámara, actuación, iluminación, sonido y fundido de la captura.
+func _update_capture(delta: float) -> void:
+	capture_elapsed += delta
+	var progress = clampf(capture_elapsed / capture_duration, 0.0, 1.0)
+	while capture_stage + 1 < Film.CUES.size() and progress >= Film.CUES[capture_stage + 1][0]:
+		capture_stage += 1
+		var cue: Array = Film.CUES[capture_stage]
+		sound.play(cue[1])
+		if prefs.captions and not cue[2].is_empty():
+			ui.capture_caption.text = cue[2]
+	var shot = film.frame(progress, prefs.reduced)
+	var view_yaw = capture_yaw if prefs.reduced else lerp_angle(capture_origin_yaw, capture_yaw, smoothstep(0.0, 0.13, progress))
+	film.apply_view(camera, hotel, location, view_yaw, shot)
+	camera.fov = 70.0 if prefs.reduced else lerpf(70.0, 65.0, smoothstep(0.12, 0.58, progress))
+	capture_light.light_energy = shot.light.x
+	fill_light.light_energy = shot.light.y
+	threat.pose_capture(location, capture_elapsed, capture_duration)
+	film_effects.update_film(true, 0.48, 0.68 + 0.32 * progress, prefs.reduced)
+	ui.set_capture_progress(progress)
+	ui.fade(shot.dark)
+	if progress >= 1.0:
+		finish_capture()
+
+## Restablece la partida según la dificultad y reconstruye el hotel.
+func finish_capture() -> void:
+	if screen != "capture":
+		return
+	captures += 1
+	sound.stop_effects()
+	threat.end_capture()
+	var hard = run.difficulty == "hard"
+	run = Rules.recover_run(run)
+	if hard:
+		journal.clear()
+		elapsed = 0.0
+		reserve = 0
+		battery = 100.0
+		reroutes = 0
+	stress = 0.0 if hard else 0.30
+	flashlight = false
+	breath_at = 0.0
+	sound_caption = ""
+	rebuild("capture")
+	_set_screen("playing")
+	_say("El hotel te atrapó. Empieza una partida nueva." if hard else "Despiertas en otra ala. Conservas las llaves. Algo cambió en tu muñeca.", 5.0)
+
+## Encola un aviso breve que caduca con el reloj de la partida.
+func _say(text: String, seconds: float = 3.6) -> void:
+	message = text
+	message_until = elapsed + seconds
+
+## Encola un subtítulo sonoro respetando la opción de accesibilidad.
+func _caption(text: String, seconds: float = 2.1) -> void:
+	sound_caption = text
+	caption_until = elapsed + seconds
+
+## Entrega al HUD la carga, objetivos, señales y avisos del estado actual.
+func _update_hud() -> void:
+	var rank = Rules.get_progress(run)
+	var top = "%s   /   LUZ %s %d%%   /   LLAVES %d/3" % [rank.title, "ENCENDIDA" if flashlight else "APAGADA", int(ceil(battery)), run.keys.size()]
+	if reserve > 0:
+		top += "   /   RESERVA +%d" % reserve
+	if stress >= 0.42:
+		top += "   /   PÁNICO %d%%" % int(round(stress * 100.0))
+	if run.blackout:
+		top += "   /   APAGÓN"
+	var goal = "Lee la nota y encuentra la puerta de la secuencia."
+	if run.phase == "key":
+		goal = "Recupera la llave cosida en esta ala."
+	elif run.phase == "exit":
+		goal = "Encuentra la salida del vestíbulo."
+	elif journal.has(run.keys.size()):
+		goal = "Busca la puerta de la secuencia · J abre el registro."
+	var actions: Array[Dictionary] = []
+	var mode = ""
+	var hold_progress = -1.0
+	var indication = Rules.trial_signal(active_trial, trial_clock)
+	if yarn.active:
+		ui.sync(screen, flashlight, stress)
+		ui.render_hud(top, "Libera los nudos antes de que vuelva La Descosida", "", "", "")
+		ui.render_controls({
+			"mode": "entangled", "sequence": yarn.sequence, "step": yarn.step,
+			"seconds": yarn.time_left, "duration": yarn.duration,
+			"charge": battery, "lit": flashlight, "spares": run.spare_batteries,
+			"keys": run.keys, "reserve": reserve, "recharge_available": run.spare_batteries > 0 and battery < 99.0,
+		})
+		ui.render_trial(null, "", {})
+		return
+	if active_trial != null:
+		mode = active_trial.id
+		match mode:
+			"knots":
+				actions.append({"key": "1–3", "action": "Repetir la secuencia", "hold": false})
+				actions.append({"key": "E", "action": "Volver a ver", "hold": false})
+			"roller":
+				actions.append({"key": "E", "action": "Tirar ahora" if indication.active else "Esperar el golpe real", "hold": false})
+			"seam":
+				actions.append({"key": "E", "action": "Abrir la costura" if indication.active else "Suelta hasta que afloje", "hold": indication.active})
+				hold_progress = active_trial.progress / active_trial.total
+		actions.append({"key": "C", "action": "Soltar", "hold": false})
+	elif not target.is_empty():
+		actions.append({"key": "E", "action": _target_label(), "hold": false})
+	if prefs.diagnostics:
+		top += "   /   %d FPS · %d OBJ" % [Engine.get_frames_per_second(), get_viewport().get_render_info(Viewport.RENDER_INFO_TYPE_VISIBLE, Viewport.RENDER_INFO_OBJECTS_IN_FRAME)]
+	ui.sync(screen, flashlight, stress)
+	ui.render_hud(top, goal if prefs.hints else "", "", message if elapsed < message_until else "", sound_caption if prefs.captions and elapsed < caption_until else "")
+	ui.render_controls({
+		"mode": mode, "parts": actions, "progress": hold_progress,
+		"charge": battery, "lit": flashlight, "spares": run.spare_batteries,
+		"keys": run.keys, "reserve": reserve, "recharge_available": run.spare_batteries > 0 and battery < 99.0,
+	})
+	ui.render_trial(active_trial, trial_feedback, indication)
