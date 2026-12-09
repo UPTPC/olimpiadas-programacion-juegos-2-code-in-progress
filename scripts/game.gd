@@ -662,3 +662,117 @@ func _update_dread(delta: float, watching: bool) -> void:
 			_caption("Una voz repite un número sin terminarlo.", 2.3)
 
 ## Reconstruye los puntos interactivos al cambiar la planta o consumir un objeto.
+func _refresh_interactions() -> void:
+	interaction_points.clear()
+	for door in hotel.doors:
+		var point = door.position + door.normal * 0.61
+		point.y = 0
+		var title = "Examinar la salida" if door.id == "exit" else "Cruzar la puerta " + str(door.number)
+		interaction_points.append({"kind": "door", "id": door.id, "point": point, "label": title})
+	if run.phase == "key":
+		interaction_points.append({"kind": "trial", "point": hotel.desk, "label": Rules.get_trial(run).title})
+	elif run.clue != null:
+		interaction_points.append({"kind": "note", "point": hotel.desk, "label": "Leer la nota"})
+	var has_record = Rules.get_archive_record(run) != null
+	hotel.set_archive_visible(has_record)
+	if has_record:
+		interaction_points.append({"kind": "archive", "point": hotel.archive, "label": "Leer la carpeta"})
+	for pickup in hotel.battery_spots.duplicate():
+		if run.batteries_taken.has(pickup.id):
+			hotel.hide_battery(pickup.id)
+		else:
+			interaction_points.append({"kind": "battery", "id": pickup.id, "point": pickup.position, "label": "Recoger batería"})
+	var chapter = run.keys.size()
+	var has_echo = chapter < MemoryEcho.CORE_COUNT and hotel.echo_position.is_finite() and not run.echoes_seen.has(chapter)
+	hotel.set_echo_visible(has_echo)
+	if has_echo:
+		interaction_points.append({"kind": "echo", "id": chapter, "point": hotel.echo_position, "label": "Revivir el recuerdo"})
+
+## Puntúa distancia y alineación antes de costear una consulta de colisión.
+func _find_target() -> void:
+	target = {}
+	if active_trial != null or yarn.active:
+		return
+	var best = 0.0
+	var facing = _facing()
+	for candidate in interaction_points:
+		var offset = candidate.point - location
+		var distance_squared = offset.length_squared()
+		if distance_squared > 2.05 * 2.05:
+			continue
+		var dist = sqrt(distance_squared)
+		var alignment = 0.88 if dist < 0.34 else offset.dot(facing) / dist
+		var score = alignment - dist * 0.16
+		if alignment > 0.54 and score > best and hotel.clear_path(location, candidate.point):
+			best = score
+			target = candidate
+
+## Describe la acción con las pistas que el jugador puede distinguir en luz u oscuridad.
+func _target_label() -> String:
+	if target.is_empty():
+		return ""
+	if not flashlight:
+		match target.kind:
+			"door": return "Palpar una puerta"
+			"note": return "Palpar el papel"
+			"archive": return "Palpar una carpeta"
+	return target.label
+
+## Resuelve el objetivo seleccionado y reconfigura la planta al cruzar una puerta.
+func perform_interaction(candidate: Dictionary) -> void:
+	if screen != "playing":
+		return
+	var kind = candidate.get("kind", "")
+	if kind in ["note", "archive"] and not flashlight:
+		_say("Enciende la linterna para poder leer.")
+		return
+	match kind:
+		"note":
+			if run.clue != null and run.phase == "puzzle":
+				journal[run.keys.size()] = run.clue
+				open_journal()
+		"archive":
+			if Rules.read_archive_record(run) != null:
+				_refresh_interactions()
+				_collect_reserve()
+				sound.play("key")
+				open_journal()
+		"trial":
+			open_trial()
+		"battery":
+			_collect_battery(candidate.id)
+		"echo":
+			_open_echo(candidate.id, candidate.point)
+		"door":
+			if candidate.id == "exit" and run.phase == "exit":
+				open_ending()
+				return
+			var result = Rules.cross_door(run, candidate.id)
+			if result == "blocked":
+				_say("Recupera la llave de esta ala antes de cruzar.")
+				return
+			if result not in ["wrong", "correct"]:
+				return
+			sound.play("door")
+			rebuild("door")
+			threat.hear(location, "door")
+			if result == "wrong":
+				reroutes += 1
+				stress = minf(1.0, stress + 0.07)
+				_say("El hotel cambió la ruta. La secuencia sigue siendo la misma.")
+			else:
+				_say("La secuencia era correcta. Busca dónde está cosida la llave.")
+
+## Marca el repuesto por ala para impedir que reaparezca al regenerar la planta.
+func _collect_battery(id: String) -> void:
+	if run.batteries_taken.has(id) or not hotel.battery_spots.any(func(pickup): return pickup.id == id):
+		return
+	run.batteries_taken[id] = true
+	run.spare_batteries += 1
+	_refresh_interactions()
+	target = {}
+	sound.play("pull", null, -6.0)
+	_say("Batería guardada. Repuestos: %d." % run.spare_batteries)
+	_update_hud()
+
+## Los ecos opcionales se encuentran en el ala actual. Los finales y premios llaman al mismo reproductor.
