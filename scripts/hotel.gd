@@ -38,6 +38,9 @@ var echo_position = Vector3.INF
 var _plans: Dictionary
 var _floor: Dictionary = {}
 var _path_links: Dictionary = {}
+var _path_queue: Array[Vector2i] = []
+var _path_parents: Dictionary[Vector2i, Vector2i] = {}
+var _path_cursor := 0
 var _carpet_sections: Array[Rect2] = []
 var _wet_cells: Dictionary = {}
 var _obstacle = Rect2()
@@ -96,6 +99,9 @@ func build(run: Dictionary, cutaway: bool = false) -> void:
 	_insects.clear()
 	_floor.clear()
 	_path_links.clear()
+	_path_queue.clear()
+	_path_parents.clear()
+	_path_cursor = 0
 	_carpet_sections.clear()
 	_wet_cells.clear()
 	cells.clear()
@@ -198,32 +204,41 @@ func path(from: Vector3, to: Vector3) -> Array[Vector3]:
 	if clear_path(from, to, 0.24):
 		result.append(Vector3(to.x, 0.0, to.z))
 		return result
-	var source = _nearest_open_cell(from)
-	var target = _nearest_open_cell(to)
+	var source := _nearest_open_cell(from)
+	var target := _nearest_open_cell(to)
 	if not _floor.has(source) or not _floor.has(target):
 		return result
-	var queue: Array[Vector2i] = [source]
-	var parents = {source: source}
-	var cursor = 0
-	while cursor < queue.size() and not parents.has(target):
-		var cell = queue[cursor]
-		cursor += 1
-		for neighbor in _route_neighbors(cell):
-			if not parents.has(neighbor):
-				parents[neighbor] = cell
-				queue.append(neighbor)
-	if not parents.has(target):
+	_search_route(source, target)
+	if not _path_parents.has(target):
 		return result
-	var next = target
+	var next := target
 	while next != source:
-		result.push_front(cell_center(next))
-		next = parents[next]
+		result.append(cell_center(next))
+		next = _path_parents[next]
+	result.reverse()
 	var target_center = cell_center(target)
 	if result.is_empty() or not clear_path(from, result[0], 0.24):
 		result.push_front(cell_center(source))
 	if clear_path(target_center, to, 0.24) and target_center.distance_squared_to(to) > 0.01:
 		result.append(Vector3(to.x, 0.0, to.z))
 	return result
+
+
+## Reanuda la BFS anterior si se vuelve a planear desde la misma celda.
+## Procesa los vecinos en el orden original para conservar los desempates.
+func _search_route(source: Vector2i, target: Vector2i) -> void:
+	if _path_queue.is_empty() or _path_queue[0] != source:
+		_path_queue.assign([source])
+		_path_parents.clear()
+		_path_parents[source] = source
+		_path_cursor = 0
+	while _path_cursor < _path_queue.size() and not _path_parents.has(target):
+		var cell: Vector2i = _path_queue[_path_cursor]
+		_path_cursor += 1
+		for neighbor in _route_neighbors(cell):
+			if not _path_parents.has(neighbor):
+				_path_parents[neighbor] = cell
+				_path_queue.append(neighbor)
 
 
 ## Reutiliza las conexiones válidas de una celda durante toda la planta.

@@ -36,6 +36,8 @@ func _check_world() -> void:
 			_expect(hotel.get_node_or_null("Ala/EstandarteDelAla") != null, "Estandarte de orientación: " + label)
 			_expect(hotel.walkable(hotel.spawn, 0.29), "Aparición: " + label)
 			_expect(hotel.walkable(hotel.desk, 0.29), "Mesa: " + label)
+			_expect(hotel._path_cursor == 0 and hotel._path_queue.is_empty(), "La planta nueva reinicia la búsqueda: " + label)
+			_check_path_reuse(hotel, label)
 			_expect(not hotel.path(hotel.spawn, hotel.desk).is_empty(), "Ruta a la mesa: " + label)
 			_expect(hotel.doors.size() == options.size(), "Cantidad de puertas: " + label)
 			for door in hotel.doors:
@@ -70,5 +72,22 @@ func _check_world() -> void:
 	for failure in failures:
 		push_error(failure)
 	if failures.is_empty():
-		print("12 configuraciones, 3 pruebas, accesos a baterías y estaciones de eco verificados.")
+		print("12 configuraciones, caché de rutas, 3 pruebas, accesos a baterías y estaciones de eco verificados.")
 	quit(0 if failures.is_empty() else 1)
+
+
+func _check_path_reuse(hotel: Hotel, label: String) -> void:
+	for cell in hotel.cells:
+		var target := hotel.cell_center(cell)
+		if not hotel.walkable(target) or hotel.clear_path(hotel.spawn, target, 0.24):
+			continue
+		var route := hotel.path(hotel.spawn, target)
+		if route.is_empty():
+			continue
+		var expanded: int = hotel._path_cursor
+		var expected := route.duplicate()
+		route.clear()
+		_expect(expanded > 0 and hotel.path(hotel.spawn, target) == expected, "Replanificar devuelve la misma ruta independiente: " + label)
+		_expect(hotel._path_cursor == expanded, "Replanificar desde la misma celda evita expandir nodos: " + label)
+		return
+	_expect(false, "Ruta sin paso directo para probar la caché: " + label)
