@@ -345,3 +345,54 @@ static func get_archive_hint(run: Dictionary) -> Variant:
 
 
 # El primer aviso de apagón cambia el recorrido. Avisos repetidos no lo vuelven a mutar.
+static func trigger_blackout(run: Dictionary) -> void:
+	if run.phase == "won" or run.blackout:
+		return
+	run.blackout = true
+	_update_room(run)
+
+
+# Recupera la luz ambiental sin modificar otra vez la planta.
+static func end_blackout(run: Dictionary) -> void:
+	run.blackout = false
+
+
+# Normal conserva el inventario y la prueba. Difícil crea otra partida con una planta distinta.
+static func recover_run(run: Dictionary) -> Dictionary:
+	if run.difficulty in ["hard", "difícil"]:
+		var replacement = _new_run(run.difficulty, run.random)
+		replacement.revision = run.revision + 1
+		if replacement.variant == run.variant:
+			replacement.variant = (replacement.variant + 1) % VARIANT_COUNT
+		return replacement
+	run.blackout = false
+	run.repairs += 1
+	if run.phase != "key":
+		run.phase = "exit" if run.keys.size() == run.puzzles.size() else "puzzle"
+	_update_room(run)
+	return run
+
+
+# Resume en el diario los sucesos que el jugador pudo ver durante la campaña.
+static func get_story_entries(run: Dictionary) -> Array:
+	var entries = STORY.slice(0, run.keys.size(), 1, true)
+	if run.repairs > 0:
+		entries.push_back({
+			"id": "parte-de-reparacion",
+			"title": "Parte de reparación",
+			"body": "Reparación %d. En la ficha consta el color del hilo de tu mano de reemplazo. La fecha es de ayer. En el bolsillo de la manga queda una etiqueta con el nombre del otro huésped." % run.repairs,
+		})
+	return entries
+
+
+# Registra una elección válida cuando se han reunido las llaves del vestíbulo.
+static func choose_ending(run: Dictionary, choice: String) -> bool:
+	if not ENDINGS.has(choice) or run.phase != "exit" or run.keys.size() != TRIALS.size():
+		return false
+	if cross_door(run, "exit") != "won":
+		return false
+	run.ending = choice
+	return true
+
+
+# Crea el ritual a partir del grabado y la dificultad. Si ya existe, reutiliza su avance.
