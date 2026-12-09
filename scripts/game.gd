@@ -327,3 +327,116 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 ## Convierte movimiento del puntero a orientación y limita la inclinación.
+func _look(motion: Vector2) -> void:
+	var speed = 0.0011 + float(prefs.sensitivity) * 0.000033
+	yaw = wrapf(yaw - motion.x * speed, -PI, PI)
+	pitch = clampf(pitch - motion.y * speed, -1.24, 1.24)
+
+## Mantiene la lista de direcciones táctiles que siguen pulsadas.
+func touch_move(direction: Vector2, pressed: bool) -> void:
+	if pressed:
+		touch_directions[direction] = true
+	else:
+		touch_directions.erase(direction)
+
+## Ejecuta la misma interacción para E y el botón táctil.
+func touch_use(pressed: bool) -> void:
+	if screen == "echo" and pressed:
+		advance_echo()
+		return
+	if screen != "playing":
+		return
+	if not pressed:
+		hold_trial = false
+		return
+	if yarn.active:
+		return
+	if active_trial != null and active_trial.id == "knots":
+		recall_trial()
+		return
+	if active_trial != null and active_trial.id == "seam":
+		hold_trial = true
+		return
+	if active_trial != null and active_trial.id == "roller":
+		trial_action("pull")
+	elif active_trial == null:
+		_find_target()
+		if not target.is_empty():
+			perform_interaction(target)
+
+## Activa la linterna y verifica si queda carga de emergencia o un repuesto.
+func toggle_lamp() -> void:
+	if screen != "playing":
+		return
+	if not flashlight and battery < 4.0 and reserve <= 0:
+		if not _consume_battery():
+			_say("Espera a que la linterna recupere carga de emergencia.")
+			return
+	flashlight = not flashlight
+	lamp.visible = flashlight
+	hotel.set_detail_active(flashlight)
+	sound.play("click")
+	_update_hud()
+
+## Consume un repuesto solo cuando puede aportar carga y actualiza el HUD.
+func _consume_battery() -> bool:
+	if run.spare_batteries <= 0 or battery >= 99.0:
+		return false
+	run.spare_batteries -= 1
+	battery = minf(100.0, battery + BATTERY_BOOST)
+	sound.play("cell_fit")
+	_say("Batería instalada. Repuestos: %d." % run.spare_batteries)
+	return true
+
+## Resuelve la recarga solicitada por el jugador.
+func use_battery() -> void:
+	if screen != "playing":
+		return
+	if not _consume_battery():
+		_say("No tienes repuestos." if run.spare_batteries == 0 else "La linterna está prácticamente llena.")
+	_update_hud()
+
+## Usa Escape para cerrar la pantalla activa sin perder el contexto.
+func toggle_pause() -> void:
+	match screen:
+		"intro": ui.finish_studio_intro()
+		"menu": ui.close_controls()
+		"playing": open_pause()
+		"pause", "journal", "ending": _set_screen("playing")
+		"settings":
+			if settings_from == "pause": open_pause()
+			else: show_menu()
+		"capture": finish_capture()
+		"echo": advance_echo()
+		"won": show_menu()
+
+## Agrupa reanudar, ajustes y salida al menú de título.
+func open_pause() -> void:
+	_set_screen("pause")
+	var card = ui.new_card("Pausa", "Deversoria-Tristia")
+	ui.menu_button(card, "Continuar", _set_screen.bind("playing"))
+	ui.menu_button(card, "Ajustes", open_settings.bind("pause"))
+	ui.menu_button(card, "Volver al menú", show_menu)
+	ui.paragraph(card, "WASD o flechas · Q/R mirar a los lados · Z/X mirar arriba y abajo")
+	ui.paragraph(card, "F luz · B batería · E tocar o mantener · 1–3 nudos · C soltar · J registro")
+
+## Crea los controles que cambian preferencias de sonido, imagen y acceso.
+func open_settings(from: String) -> void:
+	settings_from = from
+	_set_screen("settings")
+	var card = ui.new_card("Ajustes")
+	var contents = ui.scroll(card)
+	ui.slider(contents, "Volumen", prefs.vol, 0, 100, func(value): set_option("vol", value))
+	ui.slider(contents, "Sensibilidad", prefs.sensitivity, 1, 100, func(value): set_option("sensitivity", value))
+	ui.select(contents, "Calidad gráfica", ["Automática", "Baja", "Media", "Alta"], prefs.quality, func(value): set_option("quality", value))
+	for option in [
+		["captions", "Subtítulos de sonido direccionales"], ["hints", "Ayuda contextual"],
+		["contrast", "Contraste alto de la interfaz"], ["reduced", "Reducir movimiento y destellos"],
+		["pointer_free", "Puntero libre · arrastra para mirar"], ["touch", "Mostrar controles táctiles"],
+		["diagnostics", "Diagnóstico de rendimiento"],
+	]:
+		var key = option[0]
+		ui.toggle(contents, option[1], prefs[key], func(value): set_option(key, value))
+	ui.menu_button(card, "Volver", toggle_pause)
+
+## Actualiza las escenas narrativas o de captura a la frecuencia de render.
