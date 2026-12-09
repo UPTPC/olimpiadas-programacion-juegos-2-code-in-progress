@@ -183,3 +183,90 @@ func update_pose(delta: float) -> void:
 			_motion.reading.light_energy = grain * 1.85 if beat == 2 else 0.0
 
 ## Representa la reparación con una mano, una prensa y dos fichas.
+func _reconstruction() -> void:
+	_box(_active, Vector3(0, 0.82, -0.28), Vector3(0.92, 0.42, 0.095), UMBER)
+	_box(_active, Vector3(0, 1.27, -0.09), Vector3(0.77, 0.11, 0.30), UMBER)
+	for side in [-1.0, 1.0]:
+		_box(_active, Vector3(side * 0.35, 0.96, -0.04), Vector3(0.078, 0.69, 0.10), IVORY)
+	var press = _piece(_active, Vector3.ZERO)
+	_box(press, Vector3(0.03, 1.08, 0.08), Vector3(0.25, 0.12, 0.22), OXBLOOD)
+	_box(press, Vector3(0.03, 1.22, 0.09), Vector3(0.06, 0.22, 0.06), WAX)
+	_motion.press = press
+	var wrist = _piece(_active, Vector3(-0.12, 0.65, 0.061))
+	wrist.rotation.y = -0.18
+	_wool(wrist, Vector3(-0.12, 0.0, 0.0), Vector3(0.23, 0.074, 0.094), IVORY)
+	_wool(wrist, Vector3(0.074, 0.01, 0.026), Vector3(0.105, 0.061, 0.086), IVORY)
+	for finger in range(4):
+		_wool(wrist, Vector3(0.17 + 0.011 * (finger % 2), 0.005, -0.025 + finger * 0.038), Vector3(0.065, 0.027, 0.016), IVORY)
+	_wool(wrist, Vector3(0.068, 0.02, 0.12), Vector3(0.06, 0.035, 0.024), IVORY)
+	for stitch in range(4):
+		var seam = _box(wrist, Vector3(-0.16 + stitch * 0.037, 0.074, 0.04), Vector3(0.024, 0.011, 0.022), OXBLOOD)
+		seam.rotation.y = 0.61 if stitch % 2 else -0.61
+	var mark = _piece(_active, Vector3(0.03, 0.65, 0.12))
+	_tag(mark, OXBLOOD)
+	mark.rotation.x = -1.32
+	_motion.mark = mark
+	_motion.duplicate = _piece(_active, Vector3.ZERO)
+	_tag(_motion.duplicate, OXBLOOD)
+
+## Representa la coincidencia de los testimonios con carretes y pulsos de hilo.
+func _recording() -> void:
+	_box(_active, Vector3(0, 0.91, -0.19), Vector3(0.90, 0.65, 0.10), UMBER)
+	for side in [-1.0, 1.0]:
+		var reel = _piece(_active, Vector3(side * 0.27, 1.02, -0.07))
+		_reels.append(reel)
+		_wool(reel, Vector3.ZERO, Vector3(0.225, 0.225, 0.048), OXBLOOD)
+		for angle in range(6):
+			var offset = angle * TAU / 6.0
+			_wool(reel, Vector3(cos(offset), sin(offset), 0.042) * 0.13, Vector3(0.042, 0.035, 0.026), UMBER)
+		_wool(reel, Vector3(0, 0, 0.055), Vector3(0.06, 0.06, 0.023), IVORY)
+	_motion.bridge = _box(_active, Vector3(0, 0.86, 0.06), Vector3(0.57, 0.016, 0.024), WAX)
+	for index in range(4):
+		var material = StandardMaterial3D.new()
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.no_depth_test = false
+		var torus = TorusMesh.new()
+		torus.inner_radius = 0.45
+		torus.outer_radius = 0.49
+		torus.rings = 24
+		torus.ring_segments = 8
+		var ring = _mesh(_active, torus, material, Vector3(0, 1.02, 0.16 + index * 0.034))
+		ring.rotation.x = PI * 0.5
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_rings.append(ring)
+
+## Representa la identidad disputada en un umbral con dos figuras y una etiqueta.
+func _departure() -> void:
+	for side in [-1.0, 1.0]:
+		_box(_active, Vector3(side * 0.23, 1.04, -0.24), Vector3(0.055, 0.89, 0.095), IVORY)
+	_box(_active, Vector3(0, 1.48, -0.24), Vector3(0.50, 0.077, 0.12), IVORY)
+	_motion.door = _piece(_active, Vector3.ZERO)
+	_box(_motion.door, Vector3(0, 1.01, -0.255), Vector3(0.37, 0.80, 0.059), OXBLOOD)
+	_motion.witness = _hooded(Vector3(-0.32, 0.56, 0.14), UMBER)
+	_motion.guest = _hooded(Vector3(0.19, 0.56, 0.12), IVORY)
+	_motion.thread = _box(_active, Vector3(-0.065, 0.98, 0.19), Vector3(0.51, 0.019, 0.026), OXBLOOD)
+	_motion.token = _piece(_active, Vector3(-0.065, 1.17, 0.18))
+	_tag(_motion.token, OXBLOOD)
+
+## El archivo reconstruye un testimonio o enciende físicamente el circuito auxiliar.
+func _archive() -> void:
+	_box(_active, Vector3(0, 0.94, -0.16), Vector3(0.97, 0.57, 0.13), UMBER)
+	for side in [-1.0, 1.0]:
+		var record = _piece(_active, Vector3(side * 0.32, 0.93, -0.052))
+		_tag(record, OXBLOOD if side < 0.0 else GREEN)
+	_box(_active, Vector3(0, 0.82, 0.12), Vector3(0.82, 0.033, 0.037), WAX)
+	_motion.shuttle = _wool(_active, Vector3(-0.33, 0.8, 0.15), Vector3(0.075, 0.052, 0.052), OXBLOOD)
+	_motion.reveal = _piece(_active, Vector3(0, 1.11, 0.06))
+	if chapter == 5:
+		_tag(_motion.reveal, IVORY)
+	else:
+		_wool(_motion.reveal, Vector3.ZERO, Vector3(0.16, 0.09, 0.055), GREEN)
+	var light = OmniLight3D.new()
+	_active.add_child(light)
+	light.position = Vector3(0.0, 1.11, 0.22)
+	light.light_color = Color("#edb880") if chapter == 5 else Color("#9fd4bd")
+	light.omni_range = 1.5
+	_motion.reading = light
+
+## Construye una figura encapuchada de tela.
