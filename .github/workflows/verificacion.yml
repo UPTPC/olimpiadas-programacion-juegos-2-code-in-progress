@@ -12,30 +12,45 @@ permissions:
 
 jobs:
   godot:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: windows-2025
+    timeout-minutes: 12
     env:
-      GODOT_ARCHIVE: Godot_v4.7.2-stable_linux.x86_64.zip
-      GODOT_SHA512: 9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65
+      GODOT_ARCHIVE: Godot_v4.7.2-stable_win64.exe.zip
+      GODOT_SHA512: 83decd58fdf67b9d657958a1ae6bf1929c20785315a81effe245874cdc57acb709bf868e00778a96984338c1b29dafdb453c6847747694621c6ecf5da2259993
 
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
       - name: Descargar Godot y verificar su integridad
-        shell: bash
+        shell: pwsh
         run: |
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/$GODOT_ARCHIVE" \
-            "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$GODOT_ARCHIVE"
-          printf '%s  %s\n' "$GODOT_SHA512" "$RUNNER_TEMP/$GODOT_ARCHIVE" | sha512sum --check
-          unzip -q "$RUNNER_TEMP/$GODOT_ARCHIVE" -d "$RUNNER_TEMP/godot"
+          $archive = Join-Path $env:RUNNER_TEMP $env:GODOT_ARCHIVE
+          $install = Join-Path $env:RUNNER_TEMP 'godot'
+          $url = "https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/$env:GODOT_ARCHIVE"
+          curl.exe --fail --location --retry 3 --output $archive $url
+          if ($LASTEXITCODE -ne 0) { throw 'Falló la descarga de Godot.' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash -ne $env:GODOT_SHA512) {
+            throw 'La huella SHA-512 de Godot no coincide.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $install
+          $engine = @(Get-ChildItem -LiteralPath $install -Recurse -File -Filter 'Godot_v4.7.2-stable_win64_console.exe')
+          if ($engine.Count -ne 1) { throw 'No se encontró el ejecutable de consola de Godot.' }
+          "TRISTIA_GODOT=$($engine[0].FullName)" | Add-Content -LiteralPath $env:GITHUB_ENV
 
-      - name: Importar recursos y ejecutar las ocho suites
-        shell: bash
+      - name: Importar y ejecutar las ocho suites
+        shell: pwsh
         run: |
-          godot="$RUNNER_TEMP/godot/Godot_v4.7.2-stable_linux.x86_64"
-          "$godot" --headless --path . --import 2>&1 | tee "$RUNNER_TEMP/godot-import.log"
-          if grep -Eq '^(SCRIPT )?ERROR:' "$RUNNER_TEMP/godot-import.log"; then exit 1; fi
-          for suite in campaign project world threat film exploration stalking_gameplay ui_techflow; do
-            log="$RUNNER_TEMP/${suite}.log"
-            "$godot" --headless --path . --script "res://tests/${suite}_test.gd" 2>&1 | tee "$log"
-            if grep -Eq '^(SCRIPT )?ERROR:' "$log"; then exit 1; fi
-          done
+          $baseline = Join-Path $env:RUNNER_TEMP 'hotel-anterior.gd'
+          git show 529975e6166c7d68e2e5af2b4be75709fe5b2ab1:scripts/hotel.gd |
+            Set-Content -LiteralPath $baseline -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw 'No se encontró la referencia de navegación.' }
+          ./tools/verificar.ps1 -Godot $env:TRISTIA_GODOT -Baseline $baseline -Logs (Join-Path $env:RUNNER_TEMP 'tristia-logs')
+
+      - name: Conservar registros de verificación
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: registros-godot
+          path: ${{ runner.temp }}/tristia-logs/*.log
+          if-no-files-found: ignore

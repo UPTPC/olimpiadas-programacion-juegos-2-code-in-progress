@@ -69,6 +69,12 @@ Los ajustes de accesibilidad incluyen subtítulos direccionales, contraste alto,
 
 La [guía de evidencias de la rúbrica](docs/RUBRICA.md) reúne las decisiones de desarrollo, las pruebas y la medición de navegación.
 
+El flujo [Verificación del juego](https://github.com/UPTPC/olimpiadas-programacion-juegos-2-code-in-progress/actions/workflows/verificacion.yml) importa el proyecto con Godot 4.7.2 para Windows, ejecuta las ocho suites, comprueba la navegación y publica sus registros. Para ejecutar las suites en PowerShell 7, pasa la ruta del ejecutable local.
+
+```powershell
+./tools/verificar.ps1 -Godot "C:\ruta\Godot.exe"
+```
+
 Ejecuta las comprobaciones con el binario de Godot desde la carpeta del proyecto.
 
 ```powershell

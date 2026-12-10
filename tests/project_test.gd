@@ -1,7 +1,7 @@
 extends SceneTree
 
 const Rules = preload("res://scripts/rules.gd")
-const SceneCleanup = preload("res://tests/scene_cleanup.gd")
+const GameFixture = preload("res://tests/game_fixture.gd")
 
 var failures = 0
 
@@ -73,6 +73,7 @@ func _run_tests() -> void:
 	_expect(game._setting_value("sensitivity", 150.0, 52) == 100, "La sensibilidad se limita al rango del control")
 	var room: AudioStreamWAV = game.sound.ambient.stream
 	_expect(room.loop_end == roundi(room.get_length() * room.mix_rate), "El ambiente conserva el bucle completo con audio importado")
+	GameFixture.record_audio(game)
 
 	game.start_run("normal", 314)
 	if not _expect(game.run.phase == "puzzle" and game.hotel.doors.size() == 3, "Una nueva partida carga el ala inicial con tres puertas"):
@@ -166,7 +167,7 @@ func _run_tests() -> void:
 
 
 func _finish_tests(game: Node) -> void:
-	await SceneCleanup.close(game)
+	await GameFixture.close(game)
 	if failures == 0:
 		print("Proyecto de Deversoria-Tristia verificado")
 	quit(0 if failures == 0 else 1)
