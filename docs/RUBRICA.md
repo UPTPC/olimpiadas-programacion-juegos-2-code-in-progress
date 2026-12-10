@@ -24,7 +24,18 @@ Deversoria Tristia es un juego de terror en primera persona desarrollado en Godo
 
 ## Medición de navegación
 
-Se compararon **3.024 rutas exactas** entre ambas implementaciones en 12 configuraciones, incluyendo el orden de desempate y destinos fuera de la cuadrícula. En una carga local de **15.000 consultas con origen fijo** por corrida, la suma de las medianas por configuración bajó de **8.834,39 ms a 6.361,10 ms**, un **28,0 %**. La prueba mide el cálculo de rutas. El beneficio en partida depende de cuánto tiempo comparten celda las consultas.
+El script [`medir-navegacion.gd`](../tools/medir-navegacion.gd) verifica **3.024 rutas exactas** en 12 configuraciones, incluyendo desempates y destinos fuera de la cuadrícula. Después cronometra 25 destinos por configuración desde un origen fijo y suma las medianas de cinco mediciones. Cada medición alterna el orden de las versiones.
+
+Ejecuta desde la raíz de un clon con el historial disponible. El commit `529975e` contiene el código anterior a la optimización.
+
+```powershell
+$anterior = Join-Path ([IO.Path]::GetTempPath()) ("deversoria-hotel-" + [guid]::NewGuid() + ".gd")
+git show 529975e:scripts/hotel.gd | Set-Content -LiteralPath $anterior -Encoding utf8
+godot --headless --path . --script res://tools/medir-navegacion.gd -- "$anterior" 50
+Remove-Item -LiteralPath $anterior
+```
+
+El argumento final controla las repeticiones de los 25 destinos por configuración. Con 50 se ejecutan **15.000 consultas por corrida**. La medición inicial registró **8.834,39 ms antes y 6.361,10 ms después**, una reducción del **28,0 %**. Al repetirla en Godot 4.7.2 se obtuvieron **6.235,65 ms y 4.197,10 ms**, una reducción del **32,7 %**. Los tiempos dependen del equipo y la reutilización en partida depende de cuánto tiempo comparten celda las consultas.
 
 `tests/world_test.gd` comprueba que una consulta repetida mantiene su ruta sin nuevas expansiones y que una planta nueva invalida la caché.
 
