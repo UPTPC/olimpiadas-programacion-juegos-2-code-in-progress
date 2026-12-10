@@ -3,6 +3,7 @@ extends SceneTree
 const Game = preload("res://main.tscn")
 const Rules = preload("res://scripts/rules.gd")
 const Sound = preload("res://scripts/sound_design.gd")
+const SceneCleanup = preload("res://tests/scene_cleanup.gd")
 
 var failures = 0
 
@@ -77,6 +78,7 @@ func _test() -> void:
 	for material in ["bare", "carpet", "wet"]:
 		var sample = Sound.footfall("step", material, 0)
 		_expect(sample.mix_rate == 16000 and sample.data.size() > 0, "El piso de %s usa un paso propio" % material)
+	await SceneCleanup.close(game)
 	if failures == 0:
 		print("Exploración, baterías y tres recuerdos jugables verificados")
 	quit(1 if failures != 0 else 0)

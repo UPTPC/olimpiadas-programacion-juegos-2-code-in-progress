@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Rules = preload("res://scripts/rules.gd")
+const SceneCleanup = preload("res://tests/scene_cleanup.gd")
 
 var failures = 0
 
@@ -75,7 +76,7 @@ func _run_tests() -> void:
 
 	game.start_run("normal", 314)
 	if not _expect(game.run.phase == "puzzle" and game.hotel.doors.size() == 3, "Una nueva partida carga el ala inicial con tres puertas"):
-		quit(1)
+		await _finish_tests(game)
 		return
 	_expect(game.hotel.walkable(game.hotel.spawn), "El ala permite caminar desde la aparición")
 	_expect(game.ui.shade.visible, "La exploración empieza en oscuridad total")
@@ -103,7 +104,7 @@ func _run_tests() -> void:
 	_cross_correct(game)
 	var first_trial = game.active_trial
 	if not _expect(first_trial != null and first_trial.id == "knots", "La primera prueba es el bolsillo del tapiz"):
-		quit(1)
+		await _finish_tests(game)
 		return
 	for step in 50:
 		game._update_trial(0.1)
@@ -161,7 +162,11 @@ func _run_tests() -> void:
 	game.start_capture()
 	game.finish_capture()
 	_expect(game.run.repairs == 0 and game.run.phase == "puzzle" and game.run.keys.is_empty(), "La escena de captura en Difícil reinicia la partida")
-	await process_frame
+	await _finish_tests(game)
+
+
+func _finish_tests(game: Node) -> void:
+	await SceneCleanup.close(game)
 	if failures == 0:
 		print("Proyecto de Deversoria-Tristia verificado")
 	quit(0 if failures == 0 else 1)

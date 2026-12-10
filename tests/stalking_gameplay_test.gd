@@ -2,6 +2,7 @@ extends SceneTree
 ## Verifica las uniones entre la presentación, la partida y la trampa de estambre.
 
 const MAIN = preload("res://main.tscn")
+const SceneCleanup = preload("res://tests/scene_cleanup.gd")
 var failures = 0
 
 func _initialize() -> void:
@@ -51,6 +52,7 @@ func _run() -> void:
 			crossed = true
 			break
 	_expect(crossed and not game.yarn.active, "El lanzamiento se detiene en los límites de la planta")
+	await SceneCleanup.close(game)
 	if failures == 0:
 		print("Presentación Tech-Flow e impacto, bloqueo y liberación del estambre verificados")
 	quit(1 if failures != 0 else 0)
